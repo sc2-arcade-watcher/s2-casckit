@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "client_files.h"
+#include "fixtures.h"
+
+namespace fs = std::filesystem;
+using casckit::ClientFile;
+using casckit::selectClientFiles;
+using whiteout::storages::casc::InstallManifest;
+
+TEST_CASE("selectClientFiles takes the Windows files of two folders") {
+    const auto manifest = InstallManifest::open(
+        makeInstallManifest({{"Versions/Base1/SC2_x64.exe", keyNumber(1), 10, true},
+                             {"Support64\\sub\\a.dll", keyNumber(2), 20, true},
+                             {"Support/b.dll", keyNumber(3), 30, true},
+                             {"Versions/Base1/SC2.app", keyNumber(4), 40, false},
+                             {"readme.txt", keyNumber(5), 50, true}}));
+    REQUIRE(manifest);
+    const auto files = selectClientFiles(*manifest);
+    REQUIRE(files);
+    REQUIRE(files->size() == 2);
+    CHECK((*files)[0].path == "Versions/Base1/SC2_x64.exe");
+    CHECK((*files)[0].cKey == keyNumber(1));
+    CHECK((*files)[0].size == 10);
+    CHECK((*files)[1].path == "Support64/sub/a.dll");
+}
+
+TEST_CASE("selectClientFiles needs the 64-bit client") {
+    const auto manifest = InstallManifest::open(
+        makeInstallManifest({{"Versions/Base1/SC2.exe", keyNumber(1), 10, true},
+                             {"Versions/Base1/SC2_x64.exe", keyNumber(1), 10, false}}));
+    REQUIRE(manifest);
+    CHECK_FALSE(selectClientFiles(*manifest));
+}
+
+TEST_CASE("selectClientFiles refuses paths that are not plain") {
+    for (const char* path :
+         {"Support64/../../a.dll", "Support64/./a.dll", "Support64//a.dll", "Support64/",
+          "Support64/a.dll:x", "Support64/.. /a.dll", "Support64\\..\\a.dll", "Support64/a\n"}) {
+        INFO(path);
+        const auto manifest = InstallManifest::open(
+            makeInstallManifest({{"Versions/Base1/SC2_x64.exe", keyNumber(1), 10, true},
+                                 {path, keyNumber(2), 20, true}}));
+        REQUIRE(manifest);
+        const auto files = selectClientFiles(*manifest);
+        REQUIRE_FALSE(files);
+        CHECK(files.error().find("unsafe path") != std::string::npos);
+    }
+}
+
+TEST_CASE("writeClientFile and hasClientFile") {
+    const TempFolder folder;
+    const Bytes content = bytesOf("program");
+    const ClientFile file{"Support64/sub/a.dll", casckit::md5(content), 7};
+    CHECK_FALSE(casckit::hasClientFile(folder.path, file));
+
+    CHECK(casckit::writeClientFile(folder.path, file, bytesOf("garbage")) != "");
+    CHECK(fs::is_empty(folder.path));
+
+    REQUIRE(casckit::writeClientFile(folder.path, file, content) == "");
+    CHECK(casckit::hasClientFile(folder.path, file));
+    CHECK(fs::exists(folder.path / "Support64" / "sub" / "a.dll"));
+    CHECK_FALSE(fs::exists(folder.path / "Support64" / "sub" / "a.dll.part"));
+
+    // A damaged file of the same size is noticed and replaced.
+    std::ofstream(folder.path / "Support64" / "sub" / "a.dll", std::ios::binary) << "pr0gram";
+    CHECK_FALSE(casckit::hasClientFile(folder.path, file));
+    REQUIRE(casckit::writeClientFile(folder.path, file, content) == "");
+    CHECK(casckit::hasClientFile(folder.path, file));
+}
+
+TEST_CASE("writeClientFile reports a folder it cannot create") {
+    const TempFolder folder;
+    std::ofstream(folder.path / "Support64") << "a file";
+    const Bytes content = bytesOf("program");
+    const ClientFile file{"Support64/a.dll", casckit::md5(content), 7};
+    CHECK(casckit::writeClientFile(folder.path, file, content) != "");
+}

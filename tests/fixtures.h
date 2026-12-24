@@ -6,9 +6,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "archive_index.h"
@@ -121,3 +124,53 @@ inline IndexFile makeIndex(std::vector<casckit::IndexEntry> entries, int offsetW
     append(file.bytes, footer);
     return file;
 }
+
+struct InstallFile {
+    std::string path;
+    casckit::Key cKey{};
+    std::uint32_t size = 0;
+    bool windows = true; ///< Tagged Windows, otherwise OSX.
+};
+
+/// A version 1 install manifest: tags with a bit for each file, then the files.
+inline Bytes makeInstallManifest(const std::vector<InstallFile>& files) {
+    Bytes bytes = {'I', 'N', 1, 16};
+    appendBE(bytes, 2, 2);
+    appendBE(bytes, files.size(), 4);
+    for (const bool windows : {false, true}) {
+        append(bytes, bytesOf(windows ? "Windows" : "OSX"));
+        appendBE(bytes, 0, 1);
+        appendBE(bytes, 1, 2);
+        Bytes mask((files.size() + 7) / 8);
+        for (std::size_t i = 0; i < files.size(); ++i)
+            if (files[i].windows == windows)
+                mask[i / 8] |= static_cast<std::uint8_t>(0x80 >> (i % 8));
+        append(bytes, mask);
+    }
+    for (const InstallFile& file : files) {
+        append(bytes, bytesOf(file.path));
+        appendBE(bytes, 0, 1);
+        append(bytes, file.cKey);
+        appendBE(bytes, file.size, 4);
+    }
+    return bytes;
+}
+
+/// A new empty folder that is deleted at the end.
+struct TempFolder {
+    std::filesystem::path path;
+
+    TempFolder() {
+        std::random_device random;
+        do
+            path = std::filesystem::temp_directory_path() /
+                   ("casckit-test-" + std::to_string(random()));
+        while (!std::filesystem::create_directory(path));
+    }
+    ~TempFolder() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+    TempFolder(const TempFolder&) = delete;
+    TempFolder& operator=(const TempFolder&) = delete;
+};
