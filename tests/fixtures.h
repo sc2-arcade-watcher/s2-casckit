@@ -64,6 +64,10 @@ inline Blob makeBlob(const std::vector<std::string_view>& chunks) {
     return blob;
 }
 
+inline std::string textOf(std::span<const std::uint8_t> bytes) {
+    return {bytes.begin(), bytes.end()};
+}
+
 /// A BLTE blob without a chunk table.
 inline Blob makePlainBlob(std::string_view text) {
     Bytes bytes = bytesOf("BLTE");
@@ -154,6 +158,63 @@ inline Bytes makeInstallManifest(const std::vector<InstallFile>& files) {
         appendBE(bytes, file.size, 4);
     }
     return bytes;
+}
+
+struct EncodingRow {
+    casckit::Key cKey{};
+    casckit::Key eKey{};
+    std::uint64_t size = 0;
+    std::uint64_t encodedSize = 0;
+};
+
+/// A decoded encoding table with 1 KiB pages and one encoding, `n`.
+inline Bytes makeEncoding(std::vector<EncodingRow> rows) {
+    struct Page {
+        casckit::Key first{};
+        Bytes bytes;
+    };
+    constexpr std::size_t kPage = 1024;
+    const auto addRow = [](std::vector<Page>& pages, const casckit::Key& key, const Bytes& row) {
+        if (pages.empty() || pages.back().bytes.size() + row.size() > kPage)
+            pages.push_back({key, {}});
+        append(pages.back().bytes, row);
+    };
+    std::vector<Page> byCKey;
+    std::ranges::sort(rows, {}, &EncodingRow::cKey);
+    for (const EncodingRow& row : rows) {
+        Bytes bytes = {1};
+        appendBE(bytes, row.size, 5);
+        append(bytes, row.cKey);
+        append(bytes, row.eKey);
+        addRow(byCKey, row.cKey, bytes);
+    }
+    std::vector<Page> byEKey;
+    std::ranges::sort(rows, {}, &EncodingRow::eKey);
+    for (const EncodingRow& row : rows) {
+        Bytes bytes;
+        append(bytes, row.eKey);
+        appendBE(bytes, 0, 4);
+        appendBE(bytes, row.encodedSize, 5);
+        addRow(byEKey, row.eKey, bytes);
+    }
+
+    Bytes table = {'E', 'N', 1, 16, 16, 0, 1, 0, 1};
+    appendBE(table, byCKey.size(), 4);
+    appendBE(table, byEKey.size(), 4);
+    appendBE(table, 0, 1);
+    appendBE(table, 2, 4);
+    append(table, Bytes{'n', 0});
+    for (std::vector<Page>* pages : {&byCKey, &byEKey}) {
+        for (Page& page : *pages) {
+            page.bytes.resize(kPage);
+            append(table, page.first);
+            append(table, casckit::md5(page.bytes));
+        }
+        for (const Page& page : *pages)
+            append(table, page.bytes);
+    }
+    append(table, bytesOf("n"));
+    return table;
 }
 
 /// A new empty folder that is deleted at the end.

@@ -6,6 +6,7 @@
 #include <whiteout/utils/simple_http_handler.h>
 
 #include "http.h"
+#include "install.h"
 #include "pins.h"
 #include "resolve.h"
 
@@ -15,6 +16,8 @@ constexpr std::string_view kHelp = R"(usage: casckit <command> [options]
 
 commands:
   resolve     print the build to install and where its files are
+  install     show what an install needs; download the program files
+              (the game data is not written yet)
 
 'casckit <command> --help' lists a command's options.
 Unofficial; not affiliated with Blizzard Entertainment.
@@ -37,12 +40,13 @@ int main(int argc, char** argv) {
         std::cout << "casckit " CASCKIT_VERSION "\n";
         return casckit::ExitOk;
     }
-    if (command == "resolve") {
+    if (command == "resolve" || command == "install") {
         // Enough workers for every host of a region (three at most) at two requests each.
         whiteout::utils::SimpleHttpHandler handler(8);
         casckit::HttpClient http(handler);
-        return casckit::runResolve({args.begin() + 1, args.end()}, http, casckit::builtInPins(),
-                                   std::cout, std::cerr);
+        const auto run = command == "resolve" ? casckit::runResolve : casckit::runInstall;
+        return run({args.begin() + 1, args.end()}, http, casckit::builtInPins(), std::cout,
+                   std::cerr);
     }
     std::cerr << "casckit: unknown command '" << command << "'\nTry 'casckit --help'.\n";
     return casckit::ExitUsage;

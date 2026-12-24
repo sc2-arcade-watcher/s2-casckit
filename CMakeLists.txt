@@ -39,6 +39,7 @@ add_library(casckit_core STATIC
     src/blob_check.cpp
     src/client_files.cpp
     src/http.cpp
+    src/install.cpp
     src/md5.cpp
     src/ngdp_text.cpp
     src/pins.cpp

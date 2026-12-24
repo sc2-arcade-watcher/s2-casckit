@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "http.h"
+#include "ngdp_text.h"
 #include "pins.h"
 
 namespace casckit {
@@ -22,6 +23,7 @@ enum ExitCode : int {
     ExitUsage = 2,
     ExitNetwork = 3,        ///< A server could not be reached.
     ExitBuildNotUsable = 4, ///< The servers answered, but a needed file is missing or damaged.
+    ExitFolder = 5,         ///< The install folder cannot be used.
 };
 
 struct ResolveOptions {
@@ -48,12 +50,17 @@ struct ResolvedBuild {
     std::string cdnConfig;
     Cdn cdn;
     std::size_t archives = 0;
+    ConfigText buildText; ///< Content of the build config, with keys for root, encoding, install.
+    ConfigText cdnText;
 };
 
 struct ResolveError {
     ExitCode code = ExitNetwork;
     std::string message;
 };
+
+/// @p what names the file or server that failed.
+ResolveError toError(const std::string& what, const FetchError& error);
 
 /// The live build if the version server answers and both its configs match their keys, otherwise
 /// the newest pin (or the pin of @p options.build), whose configs must match too.

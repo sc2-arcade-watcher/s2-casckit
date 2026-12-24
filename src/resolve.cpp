@@ -35,10 +35,6 @@ ExitCode exitCode(FetchFailure failure) {
     return failure == FetchFailure::Network ? ExitNetwork : ExitBuildNotUsable;
 }
 
-ResolveError toError(const std::string& what, const FetchError& error) {
-    return {exitCode(error.failure), what + ": " + error.detail};
-}
-
 std::optional<std::uint32_t> parseBuild(std::string_view text) {
     std::uint32_t build = 0;
     const char* const end = text.data() + text.size();
@@ -162,11 +158,17 @@ std::vector<std::string> archiveKeys(const ConfigText& cdnConfig) {
     return keys;
 }
 
-/// Download and check both configs. Returns the number of archives.
-std::expected<std::size_t, ResolveError> checkConfigs(HttpClient& http, const Cdn& cdn,
-                                                      const std::string& buildKey,
-                                                      const std::string& cdnKey) {
-    const auto build = fetchConfig(http, cdn, buildKey);
+struct Configs {
+    ConfigText build;
+    ConfigText cdn;
+    std::size_t archives = 0;
+};
+
+/// Download and check both configs.
+std::expected<Configs, ResolveError> fetchConfigs(HttpClient& http, const Cdn& cdn,
+                                                  const std::string& buildKey,
+                                                  const std::string& cdnKey) {
+    auto build = fetchConfig(http, cdn, buildKey);
     if (!build)
         return std::unexpected(toError("build config " + buildKey, build.error()));
     for (const std::string_view field : {"root", "encoding", "install"}) {
@@ -176,14 +178,14 @@ std::expected<std::size_t, ResolveError> checkConfigs(HttpClient& http, const Cd
                                                                         " has no usable '" +
                                                                         std::string(field) + "'"});
     }
-    const auto config = fetchConfig(http, cdn, cdnKey);
+    auto config = fetchConfig(http, cdn, cdnKey);
     if (!config)
         return std::unexpected(toError("CDN config " + cdnKey, config.error()));
     const std::size_t archives = archiveKeys(*config).size();
     if (archives == 0)
         return std::unexpected(
             ResolveError{ExitBuildNotUsable, "CDN config " + cdnKey + " has no usable 'archives'"});
-    return archives;
+    return Configs{std::move(*build), std::move(*config), archives};
 }
 
 const PinList* findPins(const std::vector<PinList>& pins, const std::string& product) {
@@ -339,6 +341,10 @@ int runCheckPin(HttpClient& http, const ResolveOptions& options, const PinList* 
 
 } // namespace
 
+ResolveError toError(const std::string& what, const FetchError& error) {
+    return {exitCode(error.failure), what + ": " + error.detail};
+}
+
 std::expected<ResolveOptions, std::string> parseResolveArgs(
     const std::vector<std::string_view>& args) {
     ResolveOptions options;
@@ -397,14 +403,16 @@ std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
     result.product = options.product;
     result.cdn = *cdn;
     const auto use = [&](const BuildKeys& keys) -> std::expected<ResolvedBuild, ResolveError> {
-        const auto archives = checkConfigs(http, *cdn, keys.buildConfig, keys.cdnConfig);
-        if (!archives)
-            return std::unexpected(archives.error());
+        auto configs = fetchConfigs(http, *cdn, keys.buildConfig, keys.cdnConfig);
+        if (!configs)
+            return std::unexpected(configs.error());
         result.build = keys.build;
         result.version = keys.version;
         result.buildConfig = keys.buildConfig;
         result.cdnConfig = keys.cdnConfig;
-        result.archives = *archives;
+        result.archives = configs->archives;
+        result.buildText = std::move(configs->build);
+        result.cdnText = std::move(configs->cdn);
         return result;
     };
 

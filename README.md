@@ -3,7 +3,8 @@
 An unofficial command-line tool that installs the StarCraft II client as a local CASC store from Blizzard's public content
 delivery network, adds custom mods or replaces shipped files in that store, verifies it, and starts the client.
 
-> **Status: early development.** `casckit resolve` works; the other commands are planned. No release yet.
+> **Status: early development.** `casckit resolve` works, `casckit install` in part; the other commands are planned. No
+> release yet.
 > The format rules it relies on are published in
 > [sc2-file-format-docs](https://github.com/sc2-arcade-watcher/sc2-file-format-docs) (`casc-local-store.md`, `ngdp-casc.md`,
 > `encoding-table.md`, `blte.md`, `mndx-root.md`).
@@ -24,7 +25,7 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 | Command | Does | Status |
 |---|---|---|
 | `casckit resolve` | ask the version server for the live build (pinned builds as fallback) | works |
-| `casckit install` | download the executable and the client's offline required file set into a new store | planned |
+| `casckit install` | download the executable and the client's offline required file set into a new store | in part |
 | `casckit overlay` | add new mod packages or replace shipped files (new root manifest, ENCODING entries, build config) | planned |
 | `casckit verify` | check a store against the client's format rules | planned |
 | `casckit launch` | start the client the way the Battle.net app does (local launcher handshake; Windows, or inside Wine) | planned |
@@ -45,9 +46,30 @@ the live configs fail the check, the newest build pinned in [`pins/s2c.json`](pi
 printed. `--check-pin` asks whether every file the pinned builds need is still offered. `--json` prints JSON, and
 `casckit resolve --help` lists the other options and the exit codes.
 
+### `casckit install`
+
+```
+$ casckit install --dry-run
+build         5.0.17.98370 (live)
+locales       enUS texts, enUS voices
+game data     189678 files of 1100 packages, 26246.5 MB
+programs      58 files, 241.6 MB
+to download   26401.5 MB
+```
+
+Writing the game data is not available yet. `--dry-run` shows what an install needs: the files that the client checks before
+it starts offline, for one language of texts and one of voices (`--text-locale`, `--asset-locale`).
+
+`casckit install <folder> --client-files-only` downloads the programs, that is `Versions` and `Support64`, into a new or
+empty folder. Run again, it fetches only what is missing or damaged. The other files, such as `Support` with the built-in
+browser, are left out: the 64-bit client starts offline without them, but what else needs them has not been tested.
+
+Every download is checked against its key. Connections slower than about 4.5 Mbit/s may fail: a request is ended after 60
+seconds, and four of 8 MiB run at the same time.
+
 ## Build
 
-Needs CMake 3.25, a C++23 compiler (tested: GCC 16, Visual Studio 2022 and 2026) and, on Linux, the libcurl headers.
+Needs CMake 3.25, a C++23 compiler (tested: GCC 13 and 16, Visual Studio 2022 and 2026) and, on Linux, the libcurl headers.
 
 ```
 git clone --recursive https://github.com/sc2-arcade-watcher/s2-casckit

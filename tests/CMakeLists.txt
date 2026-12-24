@@ -16,6 +16,7 @@ add_executable(casckit_tests
     blob_check_test.cpp
     client_files_test.cpp
     http_test.cpp
+    install_test.cpp
     md5_test.cpp
     ngdp_text_test.cpp
     pins_test.cpp
@@ -23,5 +24,8 @@ add_executable(casckit_tests
     resolve_test.cpp
 )
 target_link_libraries(casckit_tests PRIVATE casckit_core Catch2::Catch2WithMain)
+# A made-up root manifest.
+target_compile_definitions(casckit_tests PRIVATE
+    CASCKIT_TEST_ROOT="${PROJECT_SOURCE_DIR}/external/WhiteoutLib/tests/data/mndx/synthetic_mndx.mndx")
 casckit_warnings(casckit_tests)
 catch_discover_tests(casckit_tests)
