@@ -12,10 +12,10 @@
 #include <vector>
 
 #include "http.h"
-#include "install_folder.h"
 #include "pins.h"
 #include "required_set.h"
 #include "resolve.h"
+#include "store_fill.h"
 
 namespace casckit {
 
@@ -35,12 +35,6 @@ struct InstallOptions {
 /// Parse what follows `casckit install`. The error is a message for the user.
 std::expected<InstallOptions, std::string> parseInstallArgs(
     const std::vector<std::string_view>& args);
-
-/// What the command takes from the computer it runs on.
-struct InstallEnvironment {
-    bool progress = false; ///< Show the progress on the error output.
-    FreeSpace space = freeSpace;
-};
 
 /// Run the command and return its exit code.
 int runInstall(const std::vector<std::string_view>& args, HttpClient& http,

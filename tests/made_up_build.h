@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// A server with whole made-up builds: configs, indexes, an archive, loose files and all manifests.
+#pragma once
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <whiteout/storages/casc/mndx_builder.h>
+
+#include "fake_http.h"
+#include "fixtures.h"
+#include "install.h"
+
+namespace fs = std::filesystem;
+namespace casc = whiteout::storages::casc;
+using namespace casckit;
+using Args = std::vector<std::string_view>;
+
+inline const std::string kHost = "https://one.test";
+inline const std::string kExePath = "Versions/Base300/SC2_x64.exe";
+
+inline Bytes readFile(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+inline bool contains(const std::string& text, std::string_view part) {
+    return text.find(part) != std::string::npos;
+}
+
+/// Enough game files for a store, which needs one in each of 16 .idx buckets.
+constexpr int kEnough = 300;
+
+struct World {
+    enum class Place { Archive, Loose, Unlisted };
+
+    FakeHttp fake;
+    HttpClient http{fake, fastOptions()};
+    std::vector<PinList> pins;
+    std::ostringstream out;
+    std::ostringstream err;
+    InstallEnvironment environment;
+
+    std::vector<EncodingRow> encoding;
+    std::vector<InstallFile> programs;
+    std::map<std::string, Key> eKeyOf; ///< By content.
+    Bytes archive = bytesOf("something at the start");
+    std::vector<IndexEntry> archiveIndex;
+    std::vector<IndexEntry> looseIndex;
+    std::optional<casc::MndxBuilder> root;
+
+    static std::string url(const std::string& kind, const std::string& key,
+                           const std::string& suffix = "") {
+        return kHost + "/tpr/x/" + kind + "/" + key.substr(0, 2) + "/" + key.substr(2, 2) + "/" +
+               key + suffix;
+    }
+
+    /// Offer @p content on the server and list it in the encoding table.
+    EncodingRow add(const std::string& content, Place place) {
+        const Blob blob = makeBlob({content});
+        const auto size = static_cast<std::uint32_t>(blob.bytes.size());
+        if (place == Place::Archive) {
+            append(archive, bytesOf("gap"));
+            archiveIndex.push_back({blob.eKey, size, static_cast<std::uint32_t>(archive.size())});
+            append(archive, blob.bytes);
+        } else {
+            fake.answers[url("data", toHex(blob.eKey))] = {FakeHttp::ok(textOf(blob.bytes))};
+            if (place == Place::Loose)
+                looseIndex.push_back({blob.eKey, size, 0});
+        }
+        eKeyOf[content] = blob.eKey;
+        encoding.push_back({md5(bytesOf(content)), blob.eKey, content.size(), size});
+        return encoding.back();
+    }
+
+    /// Add a program file or replace it.
+    void addProgram(const std::string& path, const std::string& content, Place place) {
+        std::erase_if(programs, [&](const InstallFile& file) { return file.path == path; });
+        const EncodingRow row = add(content, place);
+        programs.push_back({path, row.cKey, static_cast<std::uint32_t>(row.size), true});
+    }
+
+    void addGameFile(const std::string& package, const std::string& content, Place place) {
+        const EncodingRow row = add(content, place);
+        REQUIRE(root->add({package, content, row.cKey, static_cast<std::uint32_t>(row.size)}));
+    }
+
+    /// Build 300, pinned, with @p more game files.
+    explicit World(int more = 0) {
+        addProgram(kExePath, "the program", Place::Unlisted);
+        addProgram("Support64/a.dll", "library a", Place::Archive);
+        addProgram("Support64/b.dll", "library b", Place::Loose);
+        addProgram("Support/other.dll", "not needed", Place::Archive);
+
+        const auto source = casc::MndxCatalog::open(readFile(CASCKIT_TEST_ROOT), {});
+        REQUIRE(source);
+        root = casc::MndxBuilder::from(*source);
+        REQUIRE(root);
+        addGameFile("mods/a.sc2mod/base.sc2data", "units.xml", Place::Archive);
+        addGameFile("mods/a.sc2mod/enus.sc2data", "english.txt", Place::Loose);
+        addGameFile("mods/a.sc2mod/dede.sc2data", "german, which is longer.txt", Place::Archive);
+        if (more > 0)
+            addGameFile("mods/a.sc2mod/base.sc2data", "shaders/unchecked.bin", Place::Loose);
+        for (int i = 0; i < more; ++i)
+            addGameFile("mods/a.sc2mod/base.sc2data", "file" + std::to_string(i),
+                        i % 4 == 0 ? Place::Loose : Place::Archive);
+        publish(300);
+    }
+
+    /// Put the manifests, indexes and configs on the server and pin the build. What was there of
+    /// earlier builds stays.
+    void publish(std::uint32_t number) {
+        const EncodingRow rootRow = add(textOf(*root->build()), Place::Loose);
+        const EncodingRow install = add(textOf(makeInstallManifest(programs)), Place::Archive);
+        const Bytes table = makeEncoding(encoding);
+        const Blob tableBlob = makeBlob({textOf(table)});
+        fake.answers[url("data", toHex(tableBlob.eKey))] = {
+            FakeHttp::ok(textOf(tableBlob.bytes))};
+
+        const IndexFile index = makeIndex(archiveIndex);
+        const IndexFile fileIndex = makeIndex(looseIndex, 0);
+        // As on the real servers, an archive has the name of its index.
+        fake.answers[url("data", toHex(index.name))] = {FakeHttp::ok(textOf(archive))};
+        fake.answers[url("data", toHex(index.name), ".index")] = {
+            FakeHttp::ok(textOf(index.bytes))};
+        fake.answers[url("data", toHex(fileIndex.name), ".index")] = {
+            FakeHttp::ok(textOf(fileIndex.bytes))};
+
+        const IndexFile patchArchives = makeIndex({{keyNumber(1), 5, 0}});
+        const IndexFile patchFiles = makeIndex({{keyNumber(2), 6, 0}}, 0);
+        for (const IndexFile& patch : {patchArchives, patchFiles})
+            fake.answers[url("patch", toHex(patch.name), ".index")] = {
+                FakeHttp::ok(textOf(patch.bytes))};
+        const std::string patchKey = toHex(keyNumber(3));
+        fake.answers[url("patch", patchKey)] = {FakeHttp::ok("PA, made up")};
+
+        const std::string cdn = "archives = " + toHex(index.name) +
+                                "\nfile-index = " + toHex(fileIndex.name) +
+                                "\narchive-group = " + toHex(keyNumber(4)) +
+                                "\npatch-archives = " + toHex(patchArchives.name) +
+                                "\npatch-file-index = " + toHex(patchFiles.name) + "\n";
+        const std::string build =
+            "root = " + toHex(rootRow.cKey) + "\ninstall = " + toHex(install.cKey) + " " +
+            toHex(install.eKey) + "\nencoding = " + toHex(md5(table)) + " " +
+            toHex(tableBlob.eKey) + "\nencoding-size = " + std::to_string(table.size()) + " " +
+            std::to_string(tableBlob.bytes.size()) + "\npatch = " + patchKey +
+            "\npatch-size = 11\n";
+        const std::string cdnKey = md5Hex(bytesOf(cdn));
+        const std::string buildKey = md5Hex(bytesOf(build));
+        fake.answers[url("config", cdnKey)] = {FakeHttp::ok(cdn)};
+        fake.answers[url("config", buildKey)] = {FakeHttp::ok(build)};
+        const std::string exe = "Versions/Base" + std::to_string(number) + "/SC2_x64.exe";
+        const auto program = std::ranges::find(programs, exe, &InstallFile::path);
+        REQUIRE(program != programs.end());
+        if (pins.empty())
+            pins = {{"s2c", {}, {{"us", {"tpr/x", {kHost}}}}}};
+        const auto exeKey = std::ranges::find(encoding, program->cKey, &EncodingRow::cKey)->eKey;
+        pins[0].builds.insert(pins[0].builds.begin(),
+                              {number, "5.0.0." + std::to_string(number), buildKey, cdnKey,
+                               toHex(exeKey)});
+    }
+
+    /// Let the version server name pinned build @p number as the live one.
+    void setLive(std::uint32_t number) {
+        const Pin& pin = *pins[0].find(number);
+        fake.answers["https://us.version.battle.net/v2/products/s2c/versions"] = {FakeHttp::ok(
+            "Region!STRING:0|BuildConfig!HEX:16|CDNConfig!HEX:16|BuildId!DEC:4|"
+            "VersionsName!String:0\ncn|" +
+            pin.buildConfig + "|" + pin.cdnConfig + "|" + std::to_string(number) + "|" +
+            pin.version + "\n")};
+    }
+
+    static std::string blobUrl(const Key& eKey) {
+        return url("data", toHex(eKey));
+    }
+
+    bool asked(const std::string& address) const {
+        return std::ranges::find(fake.requests, address) != fake.requests.end();
+    }
+
+    /// Run `install`, or another command.
+    int run(const Args& args, decltype(&runInstall) command = runInstall) {
+        out.str("");
+        err.str("");
+        return command(args, http, pins, out, err, environment);
+    }
+};

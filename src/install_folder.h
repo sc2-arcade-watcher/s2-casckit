@@ -70,6 +70,18 @@ inline BuildInfoServers offlineServers() {
     return {"0.0.0.0", "http://0.0.0.0:9/"};
 }
 
+/// An install that casckit finished.
+struct InstalledBuild {
+    InstallMarker marker; ///< Its languages count. Its build can be older, if an update was stopped.
+    std::string version;  ///< This and the keys are from .build.info.
+    std::string buildConfig;
+    std::string cdnConfig;
+    BuildInfoServers servers;
+};
+
+/// Read it, or why @p folder has none. Changes nothing.
+std::expected<InstalledBuild, std::string> readInstalled(const std::filesystem::path& folder);
+
 /// The content of .build.info for @p build. The arguments are not checked: @p cdnPath and
 /// @p servers must have no '|' or line break.
 std::string buildInfoText(const InstallMarker& build, const std::string& cdnPath,

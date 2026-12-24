@@ -48,6 +48,8 @@ add_library(casckit_core STATIC
     src/pins.cpp
     src/required_set.cpp
     src/resolve.cpp
+    src/store_fill.cpp
+    src/update.cpp
     src/verify.cpp
 )
 target_include_directories(casckit_core

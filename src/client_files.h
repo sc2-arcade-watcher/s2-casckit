@@ -32,9 +32,16 @@ std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
 /// Whether @p file is below @p root with the right content.
 bool hasClientFile(const std::filesystem::path& root, const ClientFile& file);
 
-/// Write @p content as @p file below @p root, replacing what is there. The file gets its name only
-/// once it is complete. @return An empty string, or a message for the user.
-std::string writeClientFile(const std::filesystem::path& root, const ClientFile& file,
+/// New files are written in two steps, so that all of them can be complete before one is replaced.
+/// Write @p content beside where @p file belongs, under a name ending in `.part`.
+/// @return An empty string, or a message for the user.
+std::string stageClientFile(const std::filesystem::path& root, const ClientFile& file,
                             std::span<const std::uint8_t> content);
+
+/// Whether stageClientFile() has written @p file with the right content.
+bool hasStagedFile(const std::filesystem::path& root, const ClientFile& file);
+
+/// Give a staged file its name, replacing what is there. @return As stageClientFile().
+std::string placeClientFile(const std::filesystem::path& root, const ClientFile& file);
 
 } // namespace casckit

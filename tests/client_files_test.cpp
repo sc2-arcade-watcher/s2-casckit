@@ -54,31 +54,34 @@ TEST_CASE("selectClientFiles refuses paths that are not plain") {
     }
 }
 
-TEST_CASE("writeClientFile and hasClientFile") {
+TEST_CASE("a client file is staged and then placed") {
     const TempFolder folder;
     const Bytes content = bytesOf("program");
     const ClientFile file{"Support64/sub/a.dll", casckit::md5(content), 7};
+    const fs::path path = folder.path / "Support64" / "sub" / "a.dll";
     CHECK_FALSE(casckit::hasClientFile(folder.path, file));
+    CHECK_FALSE(casckit::hasStagedFile(folder.path, file));
+    CHECK(casckit::placeClientFile(folder.path, file) != "");
 
-    CHECK(casckit::writeClientFile(folder.path, file, bytesOf("garbage")) != "");
+    CHECK(casckit::stageClientFile(folder.path, file, bytesOf("garbage")) != "");
     CHECK(fs::is_empty(folder.path));
 
-    REQUIRE(casckit::writeClientFile(folder.path, file, content) == "");
-    CHECK(casckit::hasClientFile(folder.path, file));
-    CHECK(fs::exists(folder.path / "Support64" / "sub" / "a.dll"));
-    CHECK_FALSE(fs::exists(folder.path / "Support64" / "sub" / "a.dll.part"));
-
-    // A damaged file of the same size is noticed and replaced.
-    std::ofstream(folder.path / "Support64" / "sub" / "a.dll", std::ios::binary) << "pr0gram";
+    // A damaged file of the same size is noticed, and stays until the new one is placed.
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << "pr0gram";
+    REQUIRE(casckit::stageClientFile(folder.path, file, content) == "");
+    CHECK(casckit::hasStagedFile(folder.path, file));
     CHECK_FALSE(casckit::hasClientFile(folder.path, file));
-    REQUIRE(casckit::writeClientFile(folder.path, file, content) == "");
+    REQUIRE(casckit::placeClientFile(folder.path, file) == "");
     CHECK(casckit::hasClientFile(folder.path, file));
+    CHECK_FALSE(casckit::hasStagedFile(folder.path, file));
+    CHECK_FALSE(fs::exists(folder.path / "Support64" / "sub" / "a.dll.part"));
 }
 
-TEST_CASE("writeClientFile reports a folder it cannot create") {
+TEST_CASE("stageClientFile reports a folder it cannot create") {
     const TempFolder folder;
     std::ofstream(folder.path / "Support64") << "a file";
     const Bytes content = bytesOf("program");
     const ClientFile file{"Support64/a.dll", casckit::md5(content), 7};
-    CHECK(casckit::writeClientFile(folder.path, file, content) != "");
+    CHECK(casckit::stageClientFile(folder.path, file, content) != "");
 }

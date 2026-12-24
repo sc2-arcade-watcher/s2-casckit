@@ -3,8 +3,8 @@
 An unofficial command-line tool that installs the StarCraft II client as a local CASC store from Blizzard's public content
 delivery network, adds custom mods or replaces shipped files in that store, verifies it, and starts the client.
 
-> **Status: early development.** `casckit resolve`, `casckit install` and `casckit verify` work; the other commands are
-> planned. No release yet.
+> **Status: early development.** `casckit resolve`, `install`, `update` and `verify` work; the other commands are planned. No
+> release yet.
 > The format rules it relies on are published in
 > [sc2-file-format-docs](https://github.com/sc2-arcade-watcher/sc2-file-format-docs) (`casc-local-store.md`, `ngdp-casc.md`,
 > `encoding-table.md`, `blte.md`, `mndx-root.md`).
@@ -26,6 +26,7 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 |---|---|---|
 | `casckit resolve` | ask the version server for the live build (pinned builds as fallback) | works |
 | `casckit install` | download the executable and the client's offline required file set into a new store | works |
+| `casckit update` | bring an install to another build, downloading only what it lacks | works |
 | `casckit overlay` | add new mod packages or replace shipped files (new root manifest, ENCODING entries, build config) | planned |
 | `casckit verify` | check a store against the client's format rules | works |
 | `casckit launch` | start the client the way the Battle.net app does (local launcher handshake; Windows, or inside Wine) | planned |
@@ -62,7 +63,7 @@ and the game data that the client needs to start offline, for one language of te
 `--asset-locale`). `--dry-run` only shows what that is. At least 1 GiB must stay free.
 
 If it is interrupted, run it again with the same folder. It goes on with the same build and languages, which it keeps in
-`casckit-install.txt`, and downloads only what is missing. A finished install is never changed.
+`casckit-install.txt`, and downloads only what is missing. A finished install is never changed; `casckit update` does that.
 
 - Every download is checked against its key, and all game data is read again at the end (`--no-verify` leaves that out).
 - The client is given no server to download from, so what is not installed, such as other languages, is missing in the game.
@@ -75,6 +76,17 @@ If it is interrupted, run it again with the same folder. It goes on with the sam
 
 `--client-files-only` downloads only the programs. Run again, it fetches what is missing or damaged. The game data cannot be
 added to such a folder later.
+
+### `casckit update`
+
+`casckit update <folder>` brings an install that casckit made to the live build, or to the one named with `--build`, which
+can also be an older one. It downloads only what the install lacks; languages and `--servers` stay as they were. Close the
+game first: only on Windows does casckit notice that it is running.
+
+`.build.info`, which names the build, is replaced last. If the update is interrupted, the install still has its old build;
+run the command again to go on. Data of the old build is not deleted, so the folder grows with every update.
+
+Installs of the Battle.net app are refused, and so are installs whose game data somebody has changed.
 
 ### `casckit verify`
 

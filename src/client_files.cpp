@@ -46,6 +46,21 @@ bool isContentOf(const ClientFile& file, std::span<const std::uint8_t> content) 
     return content.size() == file.size && md5(content) == file.cKey;
 }
 
+fs::path stagedPath(const fs::path& root, const ClientFile& file) {
+    fs::path path = pathBelow(root, file.path);
+    path += ".part";
+    return path;
+}
+
+bool isFileAt(const fs::path& path, const ClientFile& file) {
+    std::error_code error;
+    if (fs::file_size(path, error) != file.size || error)
+        return false;
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<std::uint8_t> content{std::istreambuf_iterator<char>(in), {}};
+    return isContentOf(file, content);
+}
+
 } // namespace
 
 std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
@@ -80,24 +95,20 @@ std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
 }
 
 bool hasClientFile(const fs::path& root, const ClientFile& file) {
-    const fs::path path = pathBelow(root, file.path);
-    std::error_code error;
-    if (fs::file_size(path, error) != file.size || error)
-        return false;
-    std::ifstream in(path, std::ios::binary);
-    const std::vector<std::uint8_t> content{std::istreambuf_iterator<char>(in), {}};
-    return isContentOf(file, content);
+    return isFileAt(pathBelow(root, file.path), file);
 }
 
-std::string writeClientFile(const fs::path& root, const ClientFile& file,
+bool hasStagedFile(const fs::path& root, const ClientFile& file) {
+    return isFileAt(stagedPath(root, file), file);
+}
+
+std::string stageClientFile(const fs::path& root, const ClientFile& file,
                             std::span<const std::uint8_t> content) {
     if (!isContentOf(file, content))
         return file.path + ": the content does not match its key";
-    const fs::path path = pathBelow(root, file.path);
-    fs::path part = path;
-    part += ".part";
+    const fs::path part = stagedPath(root, file);
     std::error_code error;
-    fs::create_directories(path.parent_path(), error);
+    fs::create_directories(part.parent_path(), error);
     if (error)
         return file.path + ": cannot create its folder: " + error.message();
     std::ofstream out(part, std::ios::binary | std::ios::trunc);
@@ -106,10 +117,13 @@ std::string writeClientFile(const fs::path& root, const ClientFile& file,
     out.close();
     if (!out)
         return file.path + ": cannot write it";
-    fs::rename(part, path, error); // Replaces an existing file.
-    if (error)
-        return file.path + ": cannot write it: " + error.message();
     return {};
+}
+
+std::string placeClientFile(const fs::path& root, const ClientFile& file) {
+    std::error_code error;
+    fs::rename(stagedPath(root, file), pathBelow(root, file.path), error); // Replaces a file.
+    return error ? file.path + ": cannot replace it: " + error.message() : "";
 }
 
 } // namespace casckit

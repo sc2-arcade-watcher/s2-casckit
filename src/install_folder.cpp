@@ -322,6 +322,39 @@ std::string spaceProblem(const fs::path& folder, std::uint64_t needed, const Fre
     return {};
 }
 
+std::expected<InstalledBuild, std::string> readInstalled(const fs::path& folder) {
+    std::error_code error;
+    const fs::path path = folder / ".build.info";
+    const bool hasMarker = fs::exists(fs::symlink_status(folder / markerName, error));
+    const fs::file_status status = fs::symlink_status(path, error);
+    if (!fs::exists(status) && status.type() != fs::file_type::none)
+        return std::unexpected(hasMarker ? "its install is not finished; run 'casckit install' on it"
+                                         : "it has no install");
+    if (!hasMarker)
+        return std::unexpected("its install was not made by casckit, or its casckit-install.txt is "
+                               "gone");
+    auto marker = readMarker(folder);
+    if (!marker)
+        return std::unexpected(marker.error());
+
+    std::ifstream in(path, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), {}};
+    if (!in)
+        return std::unexpected("cannot read .build.info");
+    const auto table = VersionTable::parse(text);
+    if (!table || table->rowCount() != 1)
+        return std::unexpected("its .build.info is not one that casckit wrote");
+    const auto cell = [&](std::string_view column) {
+        return std::string(table->cell(0, column).value_or(""));
+    };
+    InstalledBuild installed{std::move(*marker), cell("Version"), cell("Build Key"),
+                             cell("CDN Key"),    {cell("CDN Hosts"), cell("CDN Servers")}};
+    if (!isVersion(installed.version) || !isHexKey(installed.buildConfig) ||
+        !isHexKey(installed.cdnConfig) || cell("Active") != "1")
+        return std::unexpected("its .build.info is not one that casckit wrote");
+    return installed;
+}
+
 std::string buildInfoText(const InstallMarker& build, const std::string& cdnPath,
                           const BuildInfoServers& servers) {
     return "Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|"

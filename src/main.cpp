@@ -16,6 +16,7 @@
 #include "install.h"
 #include "pins.h"
 #include "resolve.h"
+#include "update.h"
 #include "verify.h"
 
 namespace {
@@ -25,6 +26,7 @@ constexpr std::string_view kHelp = R"(usage: casckit <command> [options]
 commands:
   resolve     print the build to install and where its files are
   install     download the client into a new folder
+  update      bring an install to another build
   verify      check the game data of an install folder
 
 'casckit <command> --help' lists a command's options.
@@ -58,7 +60,7 @@ int main(int argc, char** argv) {
         std::cout << "casckit " CASCKIT_VERSION "\n";
         return casckit::ExitOk;
     }
-    if (command == "resolve" || command == "install") {
+    if (command == "resolve" || command == "install" || command == "update") {
         // Enough workers for every host of a region (three at most) at two requests each.
         whiteout::utils::SimpleHttpHandler handler(8);
         casckit::HttpClient http(handler);
@@ -67,8 +69,8 @@ int main(int argc, char** argv) {
             return casckit::runResolve(rest, http, casckit::builtInPins(), std::cout, std::cerr);
         casckit::InstallEnvironment environment;
         environment.progress = errIsTerminal();
-        return casckit::runInstall(rest, http, casckit::builtInPins(), std::cout, std::cerr,
-                                   environment);
+        const auto run = command == "install" ? casckit::runInstall : casckit::runUpdate;
+        return run(rest, http, casckit::builtInPins(), std::cout, std::cerr, environment);
     }
     if (command == "verify")
         return casckit::runVerify({args.begin() + 1, args.end()}, errIsTerminal(), std::cout,
