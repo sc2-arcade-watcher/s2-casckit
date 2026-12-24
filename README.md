@@ -82,9 +82,13 @@ ctest --preset release
 The program is `build/release/casckit` (`build\release\Release\casckit.exe` with the Visual Studio generator). The tests
 download Catch2; `-DCASCKIT_BUILD_TESTS=OFF` leaves them out.
 
-Built in C++ on [WhiteoutLib](https://github.com/FernandoS27/WhiteoutLib) (BSD-3-Clause; its notices will ship with the
-binaries).
+Built in C++ on [our fork](https://github.com/sc2-arcade-watcher/WhiteoutLib) of
+[WhiteoutLib](https://github.com/FernandoS27/WhiteoutLib) by Fernando Sahmkow.
 
 ## License
 
-BSD-3-Clause, see [LICENSE](LICENSE).
+BSD-3-Clause, see [LICENSE](LICENSE). WhiteoutLib is BSD-3-Clause too; its notices are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Game files, and names, paths, hashes and build numbers quoted from them, belong to their owners and are not covered by this
+license.
