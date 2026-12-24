@@ -37,8 +37,7 @@ struct HttpOptions {
     int tries = 3;                          ///< Rounds over all hosts.
     std::chrono::milliseconds backoff{500}; ///< Wait before round 2; doubles for each further one.
     std::ptrdiff_t perHost = 2;             ///< Requests open at one host at the same time.
-    /// Most bytes of a range asked for at once. WhiteoutLib's handler ends a request after 60
-    /// seconds in all, so with four requests open this takes 4.5 Mbit/s.
+    /// Most bytes of a range asked for at once. If a request breaks off, this much is lost.
     std::uint64_t pieceSize = 8 << 20;
     /// Waits between rounds. Tests replace it.
     std::function<void(std::chrono::milliseconds)> sleep;

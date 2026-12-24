@@ -71,8 +71,7 @@ If it is interrupted, run it again with the same folder. It goes on with the sam
   there if a firewall drops the connection. Logging in has not been tested without it.
 - Other program files, such as `Support` with the built-in browser, are left out: the 64-bit client starts offline without
   them, but what else needs them has not been tested.
-- Connections slower than about 4.5 Mbit/s may fail: a request is ended after 60 seconds, and four of 8 MiB run at the same
-  time.
+- A slow connection only takes longer: a request is given up when nothing has arrived for about a minute.
 
 `--client-files-only` downloads only the programs. Run again, it fetches what is missing or damaged. The game data cannot be
 added to such a folder later.
