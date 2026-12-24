@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <semaphore>
 #include <string>
 #include <vector>
@@ -36,8 +37,22 @@ struct HttpOptions {
     int tries = 3;                          ///< Rounds over all hosts.
     std::chrono::milliseconds backoff{500}; ///< Wait before round 2; doubles for each further one.
     std::ptrdiff_t perHost = 2;             ///< Requests open at one host at the same time.
+    /// Most bytes of a range asked for at once. WhiteoutLib's handler ends a request after 60
+    /// seconds in all, so with four requests open this takes 4.5 Mbit/s.
+    std::uint64_t pieceSize = 8 << 20;
     /// Waits between rounds. Tests replace it.
     std::function<void(std::chrono::milliseconds)> sleep;
+};
+
+/// The bytes [start, end) of a file, at least one.
+struct ByteRange {
+    std::uint64_t start = 0;
+    std::uint64_t end = 0;
+};
+
+struct Download {
+    std::vector<std::string> urls; ///< As for HttpClient::get().
+    std::optional<ByteRange> range;
 };
 
 /// Thread-safe if the handler is.
@@ -53,6 +68,24 @@ public:
     std::expected<Body, FetchError> get(const std::vector<std::string>& urls,
                                         const Check& check = {});
 
+    /// Download part of a file. A host that sends anything but these bytes counts as failing. A
+    /// range over HttpOptions::pieceSize takes several requests; @p check sees it as a whole. Give
+    /// a large file whose size is known as a range too, see there.
+    std::expected<Body, FetchError> getRange(const std::vector<std::string>& urls, ByteRange range,
+                                             const Check& check = {});
+
+    /// Download many files or ranges at once, spread over the hosts. The first one that cannot be
+    /// had ends the whole: no further download starts, and its error is returned.
+    /// @param check Like Check, with the position in @p downloads. Called on several threads.
+    /// @param use   Takes each body, in the order they arrive, one call at a time. It returns
+    ///              whether to go on; stopping is not an error. While it is busy, at most one body
+    ///              per open request waits in memory.
+    /// Neither may throw.
+    std::expected<void, FetchError> getAll(
+        const std::vector<Download>& downloads,
+        const std::function<bool(std::size_t, const Body&)>& check,
+        const std::function<bool(std::size_t, Body)>& use);
+
     /// Ask for the first byte only, to learn whether the file exists.
     std::expected<void, FetchError> probe(const std::vector<std::string>& urls);
 
@@ -61,11 +94,14 @@ public:
         const std::vector<std::vector<std::string>>& files);
 
 private:
-    enum class Request { Whole, FirstByte };
-
-    std::expected<Body, FetchError> fetch(std::vector<std::string> urls, Request request,
-                                          const Check& check);
-    whiteout::interfaces::HttpResponse send(const std::string& url, Request request);
+    std::expected<Body, FetchError> fetch(std::vector<std::string> urls,
+                                          std::optional<ByteRange> range, const Check& check);
+    whiteout::interfaces::HttpResponse send(const std::string& url,
+                                            const std::optional<ByteRange>& range);
+    /// Call @p work for each file on as many threads as the hosts allow, until it returns false.
+    /// It gets the URLs in an order that shares the load.
+    void spread(const std::vector<const std::vector<std::string>*>& files,
+                const std::function<bool(std::size_t, const std::vector<std::string>&)>& work);
     std::counting_semaphore<>& slots(const std::string& host);
 
     whiteout::interfaces::HttpHandler& handler_;

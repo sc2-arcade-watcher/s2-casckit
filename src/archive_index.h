@@ -53,8 +53,8 @@ struct ArchiveRange {
 struct MergeLimits {
     /// Bytes between two blobs that are downloaded for nothing to save a request.
     std::uint64_t gap = 256 << 10;
-    /// Largest merged range, as each is held in memory. A larger blob gets a range of its own.
-    std::uint64_t size = 32 << 20;
+    /// Largest merged range; see HttpOptions::pieceSize. A larger blob gets a range of its own.
+    std::uint64_t size = 8 << 20;
 };
 
 /// Group blobs that lie close together, so that they take one request.

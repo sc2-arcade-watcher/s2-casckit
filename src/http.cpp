@@ -26,11 +26,40 @@ HttpClient::HttpClient(whiteout::interfaces::HttpHandler& handler, HttpOptions o
 
 std::expected<Body, FetchError> HttpClient::get(const std::vector<std::string>& urls,
                                                 const Check& check) {
-    return fetch(urls, Request::Whole, check);
+    return fetch(urls, {}, check);
+}
+
+std::expected<Body, FetchError> HttpClient::getRange(const std::vector<std::string>& urls,
+                                                     ByteRange range, const Check& check) {
+    const std::uint64_t size = range.end - range.start;
+    if (size <= options_.pieceSize)
+        return fetch(urls, range, [&](const Body& body) {
+            return body.size() == size && (!check || check(body));
+        });
+
+    std::vector<std::string> order = urls;
+    for (int round = 0; round < options_.tries; ++round) {
+        Body whole;
+        whole.reserve(static_cast<std::size_t>(size));
+        while (whole.size() < size) {
+            const std::uint64_t start = range.start + whole.size();
+            const auto piece =
+                getRange(order, {start, std::min(range.end, start + options_.pieceSize)});
+            if (!piece)
+                return std::unexpected(piece.error());
+            whole.insert(whole.end(), piece->begin(), piece->end());
+        }
+        if (!check || check(whole))
+            return whole;
+        // One of the pieces is wrong, but not which. Prefer another host for all of them.
+        std::ranges::rotate(order, order.begin() + 1);
+    }
+    return std::unexpected(
+        FetchError{FetchFailure::Damaged, urls.front() + ": content does not match its key"});
 }
 
 std::expected<void, FetchError> HttpClient::probe(const std::vector<std::string>& urls) {
-    const auto body = fetch(urls, Request::FirstByte, {});
+    const auto body = fetch(urls, ByteRange{0, 1}, {});
     if (!body)
         return std::unexpected(body.error());
     return {};
@@ -38,33 +67,78 @@ std::expected<void, FetchError> HttpClient::probe(const std::vector<std::string>
 
 std::vector<std::expected<void, FetchError>> HttpClient::probeAll(
     const std::vector<std::vector<std::string>>& files) {
-    std::set<std::string> hosts;
-    for (const auto& urls : files)
-        for (const std::string& url : urls)
-            hosts.insert(urlHost(url));
-
+    std::vector<const std::vector<std::string>*> urls;
+    for (const auto& file : files)
+        urls.push_back(&file);
     std::vector<std::expected<void, FetchError>> results(files.size());
-    std::atomic<std::size_t> next = 0;
-    const auto work = [&] {
-        for (std::size_t i = next++; i < files.size(); i = next++) {
-            // Start each file at another host, so that all of them share the load.
-            std::vector<std::string> urls = files[i];
-            if (!urls.empty())
-                std::ranges::rotate(urls,
-                                    urls.begin() + static_cast<std::ptrdiff_t>(i % urls.size()));
-            results[i] = probe(urls);
-        }
-    };
-    const std::size_t count =
-        std::min(files.size(), hosts.size() * static_cast<std::size_t>(options_.perHost));
-    std::vector<std::jthread> threads;
-    for (std::size_t i = 0; i < count; ++i)
-        threads.emplace_back(work);
-    threads.clear(); // Joins.
+    spread(urls, [&](std::size_t i, const std::vector<std::string>& order) {
+        results[i] = probe(order);
+        return true;
+    });
     return results;
 }
 
-std::expected<Body, FetchError> HttpClient::fetch(std::vector<std::string> urls, Request request,
+std::expected<void, FetchError> HttpClient::getAll(
+    const std::vector<Download>& downloads,
+    const std::function<bool(std::size_t, const Body&)>& check,
+    const std::function<bool(std::size_t, Body)>& use) {
+    std::vector<const std::vector<std::string>*> urls;
+    for (const Download& download : downloads)
+        urls.push_back(&download.urls);
+
+    std::mutex mutex; // Guards the next two and calls of use().
+    std::optional<FetchError> failure;
+    bool stopped = false;
+    spread(urls, [&](std::size_t i, const std::vector<std::string>& order) {
+        const auto checkThis = [&](const Body& body) { return check(i, body); };
+        const auto& range = downloads[i].range;
+        auto body = range ? getRange(order, *range, checkThis) : get(order, checkThis);
+        const std::scoped_lock lock(mutex);
+        if (stopped)
+            return false;
+        if (!body)
+            failure = std::move(body.error());
+        stopped = failure || !use(i, std::move(*body));
+        return !stopped;
+    });
+    if (failure)
+        return std::unexpected(std::move(*failure));
+    return {};
+}
+
+void HttpClient::spread(
+    const std::vector<const std::vector<std::string>*>& files,
+    const std::function<bool(std::size_t, const std::vector<std::string>&)>& work) {
+    std::set<std::string> hosts;
+    for (const auto* urls : files)
+        for (const std::string& url : *urls)
+            hosts.insert(urlHost(url));
+
+    std::atomic<std::size_t> next = 0;
+    std::atomic<bool> stop = false;
+    const auto run = [&] {
+        for (std::size_t i = next++; i < files.size() && !stop; i = next++) {
+            // Start each file at another host, so that all of them share the load.
+            std::vector<std::string> urls = *files[i];
+            if (!urls.empty())
+                std::ranges::rotate(urls,
+                                    urls.begin() + static_cast<std::ptrdiff_t>(i % urls.size()));
+            if (!work(i, urls))
+                stop = true;
+        }
+    };
+    // At least one, so that files without a URL are reported too.
+    const std::size_t count =
+        std::min(files.size(), std::max<std::size_t>(
+                                   1, hosts.size() * static_cast<std::size_t>(options_.perHost)));
+    std::vector<std::jthread> threads;
+    for (std::size_t i = 0; i < count; ++i)
+        threads.emplace_back(run);
+    threads.clear(); // Joins.
+}
+
+std::expected<Body, FetchError> HttpClient::fetch(std::vector<std::string> urls,
+                                                  std::optional<ByteRange> range,
                                                   const Check& check) {
     FetchError missing{FetchFailure::Missing, "no server to ask"};
     FetchError failed;
@@ -73,7 +147,7 @@ std::expected<Body, FetchError> HttpClient::fetch(std::vector<std::string> urls,
             options_.sleep(options_.backoff * (1 << (round - 1)));
         std::vector<std::string> askAgain;
         for (const std::string& url : urls) {
-            HttpResponse response = send(url, request);
+            HttpResponse response = send(url, range);
             const int status = response.statusCode;
             if (!response.error.empty()) {
                 failed = {FetchFailure::Network, url + ": " + response.error};
@@ -95,7 +169,8 @@ std::expected<Body, FetchError> HttpClient::fetch(std::vector<std::string> urls,
     return std::unexpected(urls.empty() ? missing : failed);
 }
 
-HttpResponse HttpClient::send(const std::string& url, Request request) {
+HttpResponse HttpClient::send(const std::string& url,
+                              const std::optional<ByteRange>& range) {
     std::counting_semaphore<>& slot = slots(urlHost(url));
     slot.acquire();
     // The handler calls back exactly once, from any thread (whiteout/interfaces.h, HttpHandler).
@@ -103,8 +178,8 @@ HttpResponse HttpClient::send(const std::string& url, Request request) {
     const auto promise = std::make_shared<std::promise<HttpResponse>>();
     std::future<HttpResponse> future = promise->get_future();
     const auto done = [promise](HttpResponse response) { promise->set_value(std::move(response)); };
-    if (request == Request::FirstByte)
-        handler_.getRangeAsync(url, 0, 0, done);
+    if (range)
+        handler_.getRangeAsync(url, range->start, range->end - 1, done); // Its end is inclusive.
     else
         handler_.getAsync(url, done);
     HttpResponse response = future.get();

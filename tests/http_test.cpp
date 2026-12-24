@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -148,4 +150,155 @@ TEST_CASE("probeAll of nothing") {
     FakeHttp fake;
     HttpClient http(fake, fastOptions());
     CHECK(http.probeAll({}).empty());
+}
+
+TEST_CASE("getRange returns the bytes asked for") {
+    FakeHttp fake;
+    fake.answers[A] = {FakeHttp::ok("0123456789")};
+    HttpClient http(fake, fastOptions());
+    const auto body = http.getRange({A}, {2, 5});
+    REQUIRE(body);
+    CHECK(text(*body) == "234");
+}
+
+TEST_CASE("getRange refuses other bytes than asked for") {
+    FakeHttp fake;
+    HttpClient http(fake, fastOptions());
+    SECTION("when the server ignores the range") {
+        fake.answers[A] = {FakeHttp::ok("0123456789")};
+        fake.ignoreRanges = true;
+    }
+    SECTION("when the file is too short") {
+        fake.answers[A] = {FakeHttp::ok("0123")};
+    }
+    const auto body = http.getRange({A}, {2, 5});
+    REQUIRE_FALSE(body);
+    CHECK(body.error().failure == FetchFailure::Damaged);
+}
+
+TEST_CASE("getRange fetches a long range in pieces") {
+    FakeHttp fake;
+    fake.answers[A] = {FakeHttp::ok("0123456789")};
+    casckit::HttpOptions options = fastOptions();
+    options.pieceSize = 3;
+    HttpClient http(fake, options);
+
+    SECTION("whose end is part of a piece") {
+        const auto body = http.getRange({A}, {1, 9}, [](const Body& b) { return b.size() == 8; });
+        REQUIRE(body);
+        CHECK(text(*body) == "12345678");
+        CHECK(fake.requests == Urls{A, A, A});
+    }
+    SECTION("and takes them all from another host if the whole is wrong") {
+        fake.answers[B] = {FakeHttp::ok("abcdefghij")};
+        const auto body =
+            http.getRange({A, B}, {0, 6}, [](const Body& b) { return b.front() == 'a'; });
+        REQUIRE(body);
+        CHECK(text(*body) == "abcdef");
+        CHECK(fake.requests == Urls{A, A, B, B});
+    }
+    SECTION("and gives up if the whole stays wrong") {
+        const auto body = http.getRange({A}, {0, 6}, [](const Body&) { return false; });
+        REQUIRE_FALSE(body);
+        CHECK(body.error().failure == FetchFailure::Damaged);
+        CHECK(fake.requests.size() == 6);
+    }
+    SECTION("and stops at a piece that cannot be had") {
+        const auto body = http.getRange({A}, {5, 15});
+        REQUIRE_FALSE(body);
+        CHECK(body.error().failure == FetchFailure::Damaged);
+    }
+}
+
+TEST_CASE("getAll hands over every body once, one at a time") {
+    FakeHttp fake;
+    fake.latency = std::chrono::milliseconds(2);
+    std::vector<casckit::Download> downloads;
+    for (std::size_t i = 0; i < 40; ++i) {
+        const std::string name = "/f" + std::to_string(i);
+        downloads.push_back({{"https://a.test" + name, "https://b.test" + name}, {}});
+        for (const std::string& url : downloads.back().urls)
+            fake.answers[url] = {FakeHttp::ok(std::to_string(i) + "-tail")};
+        if (i % 2 == 1)
+            downloads.back().range = {{0, std::to_string(i).size()}};
+    }
+    HttpClient http(fake, fastOptions());
+    std::vector<std::string> bodies(40);
+    std::atomic<int> inside = 0;
+    int most = 0;
+    int calls = 0;
+    const auto result = http.getAll(
+        downloads, [](std::size_t, const Body&) { return true; },
+        [&](std::size_t i, Body body) {
+            most = std::max(most, ++inside);
+            bodies[i] = text(body);
+            ++calls;
+            --inside;
+            return true;
+        });
+    CHECK(result);
+    CHECK(calls == 40);
+    CHECK(most == 1);
+    for (std::size_t i = 0; i < 40; ++i)
+        CHECK(bodies[i] == std::to_string(i) + (i % 2 == 1 ? "" : "-tail"));
+    CHECK(fake.maxOpen["a.test"] == 2);
+    CHECK(fake.maxOpen["b.test"] == 2);
+}
+
+TEST_CASE("getAll checks each body and tries another host") {
+    FakeHttp fake;
+    fake.answers[A] = {FakeHttp::ok("bad")};
+    fake.answers[B] = {FakeHttp::ok("good")};
+    HttpClient http(fake, fastOptions());
+    std::string got;
+    const auto result = http.getAll(
+        {{{A, B}, {}}}, [](std::size_t, const Body& body) { return text(body) == "good"; },
+        [&](std::size_t, Body body) {
+            got = text(body);
+            return true;
+        });
+    CHECK(result);
+    CHECK(got == "good");
+}
+
+TEST_CASE("getAll ends early") {
+    FakeHttp fake;
+    std::vector<casckit::Download> downloads;
+    for (int i = 0; i < 100; ++i) {
+        downloads.push_back({{"https://a.test/f" + std::to_string(i)}, {}});
+        fake.answers[downloads.back().urls[0]] = {FakeHttp::ok("x")};
+    }
+    HttpClient http(fake, fastOptions());
+    int used = 0;
+    bool goOn = true;
+    const auto run = [&] {
+        return http.getAll(
+            downloads, [](std::size_t, const Body&) { return true; },
+            [&](std::size_t, Body) {
+                ++used;
+                return goOn;
+            });
+    };
+    SECTION("at the first file that cannot be had, with its error") {
+        fake.answers.erase(downloads[0].urls[0]);
+        const auto result = run();
+        REQUIRE_FALSE(result);
+        CHECK(result.error().failure == FetchFailure::Missing);
+        CHECK(result.error().detail.find("/f0:") != std::string::npos);
+        CHECK(used < 100);
+    }
+    SECTION("when told to, without an error") {
+        goOn = false;
+        CHECK(run());
+        CHECK(used == 1);
+    }
+}
+
+TEST_CASE("getAll reports a file without a server") {
+    FakeHttp fake;
+    HttpClient http(fake, fastOptions());
+    const auto accept = [](std::size_t, const Body&) { return true; };
+    const auto use = [](std::size_t, Body) { return true; };
+    CHECK_FALSE(http.getAll({{{}, {}}}, accept, use));
+    CHECK(http.getAll({}, accept, use));
 }

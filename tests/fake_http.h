@@ -41,6 +41,8 @@ struct FakeHttp : whiteout::interfaces::HttpHandler {
     std::map<std::string, std::deque<Response>> answers;
     /// Hosts that refuse every connection.
     std::vector<std::string> downHosts;
+    /// Answer range requests with the whole file.
+    bool ignoreRanges = false;
     /// How long a request stays open.
     std::chrono::milliseconds latency{0};
 
@@ -54,9 +56,13 @@ struct FakeHttp : whiteout::interfaces::HttpHandler {
     void getRangeAsync(const std::string& url, whiteout::u64 start, whiteout::u64 end,
                        whiteout::interfaces::HttpCallback callback) override {
         Response r = answer(url, start == 0 && end == 0);
-        if (r.statusCode == 200) {
+        if (r.statusCode == 200 && !ignoreRanges) {
             r.statusCode = 206;
-            r.body.resize(std::min<std::size_t>(r.body.size(), 1));
+            const std::size_t size = r.body.size();
+            r.body.resize(std::min<std::size_t>(size, end + 1));
+            r.body.erase(r.body.begin(),
+                         r.body.begin() + static_cast<std::ptrdiff_t>(
+                                              std::min<std::size_t>(r.body.size(), start)));
         }
         callback(std::move(r));
     }
