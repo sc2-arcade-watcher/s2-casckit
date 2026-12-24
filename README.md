@@ -3,8 +3,8 @@
 An unofficial command-line tool that installs the StarCraft II client as a local CASC store from Blizzard's public content
 delivery network, adds custom mods or replaces shipped files in that store, verifies it, and starts the client.
 
-> **Status: early development.** `casckit resolve` and `casckit verify` work, `casckit install` in part; the other commands
-> are planned. No release yet.
+> **Status: early development.** `casckit resolve`, `casckit install` and `casckit verify` work; the other commands are
+> planned. No release yet.
 > The format rules it relies on are published in
 > [sc2-file-format-docs](https://github.com/sc2-arcade-watcher/sc2-file-format-docs) (`casc-local-store.md`, `ngdp-casc.md`,
 > `encoding-table.md`, `blte.md`, `mndx-root.md`).
@@ -25,7 +25,7 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 | Command | Does | Status |
 |---|---|---|
 | `casckit resolve` | ask the version server for the live build (pinned builds as fallback) | works |
-| `casckit install` | download the executable and the client's offline required file set into a new store | in part |
+| `casckit install` | download the executable and the client's offline required file set into a new store | works |
 | `casckit overlay` | add new mod packages or replace shipped files (new root manifest, ENCODING entries, build config) | planned |
 | `casckit verify` | check a store against the client's format rules | works |
 | `casckit launch` | start the client the way the Battle.net app does (local launcher handshake; Windows, or inside Wine) | planned |
@@ -54,18 +54,26 @@ build         5.0.17.98370 (live)
 locales       enUS texts, enUS voices
 game data     189678 files of 1100 packages, 26246.5 MB
 programs      58 files, 241.6 MB
-to download   26401.5 MB
+to download   26507.5 MB
 ```
 
-Writing the game data is not available yet. `--dry-run` shows what an install needs: the files that the client checks before
-it starts offline, for one language of texts and one of voices (`--text-locale`, `--asset-locale`).
+`casckit install <folder>` downloads the client into a new or empty folder: the programs, that is `Versions` and `Support64`,
+and the game data that the client needs to start offline, for one language of texts and one of voices (`--text-locale`,
+`--asset-locale`). `--dry-run` only shows what that is. At least 1 GiB must stay free.
 
-`casckit install <folder> --client-files-only` downloads the programs, that is `Versions` and `Support64`, into a new or
-empty folder. Run again, it fetches only what is missing or damaged. The other files, such as `Support` with the built-in
-browser, are left out: the 64-bit client starts offline without them, but what else needs them has not been tested.
+If it is interrupted, run it again with the same folder. It goes on with the same build and languages, which it keeps in
+`casckit-install.txt`, and downloads only what is missing. A finished install is never changed.
 
-Every download is checked against its key. Connections slower than about 4.5 Mbit/s may fail: a request is ended after 60
-seconds, and four of 8 MiB run at the same time.
+- Every download is checked against its key, and all game data is read again at the end (`--no-verify` leaves that out).
+- `.build.info` names no download server, so the client does not fetch game data by itself. What is not installed, such as
+  other languages, is missing in the game.
+- Other program files, such as `Support` with the built-in browser, are left out: the 64-bit client starts offline without
+  them, but what else needs them has not been tested.
+- Connections slower than about 4.5 Mbit/s may fail: a request is ended after 60 seconds, and four of 8 MiB run at the same
+  time.
+
+`--client-files-only` downloads only the programs. Run again, it fetches what is missing or damaged. The game data cannot be
+added to such a folder later.
 
 ### `casckit verify`
 

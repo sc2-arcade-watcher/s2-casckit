@@ -24,8 +24,7 @@ constexpr std::string_view kHelp = R"(usage: casckit <command> [options]
 
 commands:
   resolve     print the build to install and where its files are
-  install     show what an install needs; download the program files
-              (the game data is not written yet)
+  install     download the client into a new folder
   verify      check the game data of an install folder
 
 'casckit <command> --help' lists a command's options.
@@ -63,9 +62,13 @@ int main(int argc, char** argv) {
         // Enough workers for every host of a region (three at most) at two requests each.
         whiteout::utils::SimpleHttpHandler handler(8);
         casckit::HttpClient http(handler);
-        const auto run = command == "resolve" ? casckit::runResolve : casckit::runInstall;
-        return run({args.begin() + 1, args.end()}, http, casckit::builtInPins(), std::cout,
-                   std::cerr);
+        const std::vector<std::string_view> rest(args.begin() + 1, args.end());
+        if (command == "resolve")
+            return casckit::runResolve(rest, http, casckit::builtInPins(), std::cout, std::cerr);
+        casckit::InstallEnvironment environment;
+        environment.progress = errIsTerminal();
+        return casckit::runInstall(rest, http, casckit::builtInPins(), std::cout, std::cerr,
+                                   environment);
     }
     if (command == "verify")
         return casckit::runVerify({args.begin() + 1, args.end()}, errIsTerminal(), std::cout,

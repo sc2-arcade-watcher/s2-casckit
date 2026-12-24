@@ -33,6 +33,11 @@ ExitCode verdict(const whiteout::storages::casc::StoreVerifyReport& report);
 void printReport(const whiteout::storages::casc::StoreVerifyReport& report, ExitCode code,
                  bool json, std::ostream& out);
 
+/// Check the store in @p folder and print the report on @p out. @p progress shows the progress on
+/// @p err.
+ExitCode verifyFolder(const std::filesystem::path& folder, bool json, bool progress,
+                      std::ostream& out, std::ostream& err);
+
 /// Run the command and return its exit code. @p progress shows the progress on @p err.
 int runVerify(const std::vector<std::string_view>& args, bool progress, std::ostream& out,
               std::ostream& err);

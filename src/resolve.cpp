@@ -65,13 +65,6 @@ std::expected<VersionTable, ResolveError> fetchTable(HttpClient& http, const std
     return std::move(*table);
 }
 
-struct BuildKeys {
-    std::uint32_t build = 0;
-    std::string version;
-    std::string buildConfig;
-    std::string cdnConfig;
-};
-
 std::expected<BuildKeys, ResolveError> fetchLive(HttpClient& http, const ResolveOptions& options) {
     const auto table = fetchTable(http, options.product, "versions");
     if (!table)
@@ -187,6 +180,23 @@ std::expected<Configs, ResolveError> fetchConfigs(HttpClient& http, const Cdn& c
         return std::unexpected(
             ResolveError{ExitBuildNotUsable, "CDN config " + cdnKey + " has no usable 'archives'"});
     return Configs{std::move(*build), std::move(*config), archives};
+}
+
+/// @p result, which names the product and the servers, filled with the build of @p keys once both
+/// its configs are checked.
+std::expected<ResolvedBuild, ResolveError> openBuild(HttpClient& http, ResolvedBuild result,
+                                                     const BuildKeys& keys) {
+    auto configs = fetchConfigs(http, result.cdn, keys.buildConfig, keys.cdnConfig);
+    if (!configs)
+        return std::unexpected(configs.error());
+    result.build = keys.build;
+    result.version = keys.version;
+    result.buildConfig = keys.buildConfig;
+    result.cdnConfig = keys.cdnConfig;
+    result.archives = configs->archives;
+    result.buildText = std::move(configs->build);
+    result.cdnText = std::move(configs->cdn);
+    return result;
 }
 
 const PinList* findPins(const std::vector<PinList>& pins, const std::string& product) {
@@ -386,20 +396,6 @@ std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
     ResolvedBuild result;
     result.product = options.product;
     result.cdn = *cdn;
-    const auto use = [&](const BuildKeys& keys) -> std::expected<ResolvedBuild, ResolveError> {
-        auto configs = fetchConfigs(http, *cdn, keys.buildConfig, keys.cdnConfig);
-        if (!configs)
-            return std::unexpected(configs.error());
-        result.build = keys.build;
-        result.version = keys.version;
-        result.buildConfig = keys.buildConfig;
-        result.cdnConfig = keys.cdnConfig;
-        result.archives = configs->archives;
-        result.buildText = std::move(configs->build);
-        result.cdnText = std::move(configs->cdn);
-        return result;
-    };
-
     ResolveError why;
     if (!live) {
         why = live.error();
@@ -407,7 +403,7 @@ std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
         why = {ExitBuildNotUsable, "the live build is " + std::to_string(live->build)};
     } else {
         result.live = true;
-        const auto resolved = use(*live);
+        const auto resolved = openBuild(http, result, *live);
         if (resolved)
             return resolved;
         why = resolved.error();
@@ -427,12 +423,32 @@ std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
     }
 
     result.reason = why.message;
-    const auto resolved = use({pin->build, pin->version, pin->buildConfig, pin->cdnConfig});
+    const auto resolved =
+        openBuild(http, result, {pin->build, pin->version, pin->buildConfig, pin->cdnConfig});
     if (!resolved)
         return std::unexpected(ResolveError{
             resolved.error().code, why.message + "; pinned build " + std::to_string(pin->build) +
                                        ": " + resolved.error().message});
     return resolved;
+}
+
+std::expected<ResolvedBuild, ResolveError> reopenBuild(HttpClient& http,
+                                                       const ResolveOptions& options,
+                                                       const BuildKeys& keys,
+                                                       const std::vector<PinList>& pins) {
+    // They become part of a URL, and may come from a file that was changed since it was written.
+    for (const std::string& key : {keys.buildConfig, keys.cdnConfig})
+        if (!isHexKey(key))
+            return std::unexpected(
+                ResolveError{ExitBuildNotUsable, "not a config key: '" + key + "'"});
+    const auto cdn = findCdn(http, options, findPins(pins, options.product));
+    if (!cdn)
+        return std::unexpected(cdn.error());
+
+    ResolvedBuild result;
+    result.product = options.product;
+    result.cdn = *cdn;
+    return openBuild(http, std::move(result), keys);
 }
 
 int runResolve(const std::vector<std::string_view>& args, HttpClient& http,

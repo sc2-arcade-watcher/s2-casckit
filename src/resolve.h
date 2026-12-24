@@ -42,9 +42,17 @@ struct ResolveOptions {
 std::expected<ResolveOptions, std::string> parseResolveArgs(
     const std::vector<std::string_view>& args);
 
+/// What names one build: enough to download it again.
+struct BuildKeys {
+    std::uint32_t build = 0;
+    std::string version;
+    std::string buildConfig; ///< Key of the build config.
+    std::string cdnConfig;   ///< Key of the CDN config.
+};
+
 struct ResolvedBuild {
     std::string product;
-    bool live = false;
+    bool live = false; ///< Not known, so false, after reopenBuild().
     std::string reason; ///< Why a pin was used; empty for the live build.
     std::uint32_t build = 0;
     std::string version;
@@ -69,6 +77,15 @@ ResolveError toError(const std::string& what, const FetchError& error);
 std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
                                                         const ResolveOptions& options,
                                                         const std::vector<PinList>& pins);
+
+/// The build @p keys names, live or not, pinned or not; for going on with a build chosen earlier.
+/// Downloads and checks its two configs, from the servers resolveBuild() would use. It never takes
+/// another build instead. Whether the build is live is not asked: `live` is false and `reason`
+/// empty. `options.build` is not used.
+std::expected<ResolvedBuild, ResolveError> reopenBuild(HttpClient& http,
+                                                       const ResolveOptions& options,
+                                                       const BuildKeys& keys,
+                                                       const std::vector<PinList>& pins);
 
 /// Run the command and return its exit code.
 int runResolve(const std::vector<std::string_view>& args, HttpClient& http,

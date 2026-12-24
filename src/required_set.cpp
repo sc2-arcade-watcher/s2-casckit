@@ -7,6 +7,13 @@ namespace casckit {
 
 namespace {
 
+/// Sort by CKey and keep one file for each content.
+void onePerContent(std::vector<RequiredFile>& files) {
+    std::ranges::sort(files, {}, &RequiredFile::cKey);
+    const auto repeated = std::ranges::unique(files, {}, &RequiredFile::cKey);
+    files.erase(repeated.begin(), repeated.end());
+}
+
 /// Lower case, and '/' between folders.
 std::string normalized(std::string_view path) {
     std::string result(path);
@@ -51,16 +58,20 @@ std::expected<RequiredSet, std::string> selectRequired(
             continue;
         const std::string file =
             normalized(std::string_view(record.path).substr(record.nameOffset));
-        if (file.starts_with("versions/") || file.starts_with("shaders/"))
-            continue;
         if (record.eKey == Key{})
             return std::unexpected("the encoding table lacks " + record.path);
+        if (file.starts_with("versions/") || file.starts_with("shaders/")) {
+            result.unchecked.push_back({record.cKey, record.eKey});
+            continue;
+        }
         ++result.records;
         result.files.push_back({record.cKey, record.eKey});
     }
-    std::ranges::sort(result.files, {}, &RequiredFile::cKey);
-    const auto repeated = std::ranges::unique(result.files, {}, &RequiredFile::cKey);
-    result.files.erase(repeated.begin(), repeated.end());
+    onePerContent(result.files);
+    onePerContent(result.unchecked);
+    std::erase_if(result.unchecked, [&](const RequiredFile& file) {
+        return std::ranges::binary_search(result.files, file.cKey, {}, &RequiredFile::cKey);
+    });
     return result;
 }
 

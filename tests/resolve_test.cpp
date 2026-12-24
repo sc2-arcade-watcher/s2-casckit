@@ -3,6 +3,7 @@
 // All keys, builds and hosts here are made up.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -116,6 +117,11 @@ ResolveOptions forBuild(std::uint32_t build) {
 
 bool contains(const std::string& text, std::string_view part) {
     return text.find(part) != std::string::npos;
+}
+
+/// The keys of a build that is neither live nor pinned in World.
+BuildKeys keysOf(const Build& b) {
+    return {100, "5.0.0.100", b.buildKey, b.cdnKey};
 }
 
 } // namespace
@@ -383,4 +389,86 @@ TEST_CASE("resolve --check-pin --json") {
     CHECK(w.out.str() == "{\"product\":\"s2c\",\"pins\":[{\"build\":200,\"ok\":false,\"checked\":5,"
                          "\"missing\":[\"archive index " +
                              key('b') + "\"],\"unreachable\":[]}]}\n");
+}
+
+TEST_CASE("reopenBuild opens an unpinned build while another is live") {
+    World w;
+    w.pins.front().builds.clear();
+    const auto r = reopenBuild(w.http, {}, keysOf(w.pin100), w.pins);
+    REQUIRE(r);
+    CHECK(r->product == "s2c");
+    CHECK_FALSE(r->live);
+    CHECK(r->reason.empty());
+    CHECK(r->build == 100);
+    CHECK(r->version == "5.0.0.100");
+    CHECK(r->buildConfig == w.pin100.buildKey);
+    CHECK(r->cdnConfig == w.pin100.cdnKey);
+    CHECK(r->cdn.servers == std::vector<std::string>{"https://one.test", "https://two.test"});
+    CHECK(r->archives == 1);
+    CHECK(r->buildText.words("root") == std::vector<std::string_view>{key('1')});
+    CHECK(r->cdnText.words("archives") == std::vector<std::string_view>{key('a')});
+    CHECK(std::ranges::find(w.fake.requests, kVersions) == w.fake.requests.end());
+    CHECK(w.fake.requests.size() == 3); // `cdns` and the two configs.
+}
+
+TEST_CASE("reopenBuild never takes another build for a missing config") {
+    World w;
+    std::string missing;
+    SECTION("build config") {
+        missing = w.live.buildKey;
+    }
+    SECTION("CDN config") {
+        missing = w.live.cdnKey;
+    }
+    const BuildKeys keys = keysOf(w.live);
+    w.drop(missing);
+    const auto r = reopenBuild(w.http, {}, keys, w.pins);
+    REQUIRE_FALSE(r);
+    CHECK(r.error().code == ExitBuildNotUsable);
+    CHECK(contains(r.error().message, missing));
+    for (const std::string& url : w.fake.requests) {
+        CHECK_FALSE(contains(url, w.pin200.buildKey));
+        CHECK_FALSE(contains(url, w.pin100.buildKey));
+    }
+}
+
+TEST_CASE("reopenBuild reports servers that are down as a network error") {
+    World w;
+    SECTION("content servers") {
+        w.fake.downHosts = {"one.test", "two.test"};
+    }
+    SECTION("all servers") {
+        w.fake.downHosts = {"us.version.battle.net", "one.test", "two.test"};
+    }
+    SECTION("version server, with no pinned servers") {
+        w.fake.downHosts = {"us.version.battle.net"};
+        w.pins.clear();
+    }
+    const auto r = reopenBuild(w.http, {}, keysOf(w.live), w.pins);
+    REQUIRE_FALSE(r);
+    CHECK(r.error().code == ExitNetwork);
+}
+
+TEST_CASE("reopenBuild uses the pinned servers without the cdns table") {
+    World w;
+    w.pins.front().cdns = {{"us", {"tpr/x", {"https://two.test"}}}};
+    w.fake.downHosts = {"us.version.battle.net"};
+    const auto r = reopenBuild(w.http, {}, keysOf(w.live), w.pins);
+    REQUIRE(r);
+    CHECK(r->cdn.servers == std::vector<std::string>{"https://two.test"});
+}
+
+TEST_CASE("reopenBuild refuses what is not a config key") {
+    World w;
+    BuildKeys keys = keysOf(w.live);
+    SECTION("build config") {
+        keys.buildConfig = "x";
+    }
+    SECTION("CDN config") {
+        keys.cdnConfig = "";
+    }
+    const auto r = reopenBuild(w.http, {}, keys, w.pins);
+    REQUIRE_FALSE(r);
+    CHECK(r.error().code == ExitBuildNotUsable);
+    CHECK(w.fake.requests.empty());
 }

@@ -71,6 +71,40 @@ TEST_CASE("selectRequired takes the files of required packages, each content onc
     }
 }
 
+TEST_CASE("selectRequired lists the unchecked files apart, each content once") {
+    const std::vector<MndxRecord> records = {
+        record(1, "shaders/b.bin", 7),     record(1, "versions/a.bin", 6),
+        record(2, "Versions\\c.bin", 2),   record(2, "SHADERS/D.BIN", 3),
+        record(1, "versions/copy.bin", 6), record(1, "shaders/copy.bin", 4),
+        record(1, "data/a.xml", 4),        record(3, "versions/e.bin", 8),
+        record(3, "shaders/e.bin", 9),
+    };
+    const auto set = selectRequired(kPackages, records, {});
+    REQUIRE(set);
+    CHECK(set->records == 1);
+    REQUIRE(set->files.size() == 1);
+    CHECK(set->files[0].cKey == keyNumber(4));
+    const std::vector<std::uint8_t> contents = {2, 3, 6, 7};
+    REQUIRE(set->unchecked.size() == contents.size());
+    for (std::size_t i = 0; i < contents.size(); ++i) {
+        CHECK(set->unchecked[i].cKey == keyNumber(contents[i]));
+        CHECK(set->unchecked[i].eKey == keyNumber(static_cast<std::uint8_t>(100 + contents[i])));
+    }
+}
+
+TEST_CASE("selectRequired reports an unchecked file without an EKey") {
+    for (const char* file : {"versions/lost.bin", "shaders/lost.bin"}) {
+        MndxRecord lost = record(1, file, 1);
+        lost.eKey = {};
+        const auto set = selectRequired(kPackages, std::vector{lost}, {});
+        REQUIRE_FALSE(set);
+        CHECK(set.error().ends_with(file));
+    }
+    MndxRecord other = record(3, "shaders/lost.bin", 1);
+    other.eKey = {};
+    CHECK(selectRequired(kPackages, std::vector{other}, {}));
+}
+
 TEST_CASE("selectRequired reports a required file without an EKey") {
     MndxRecord lost = record(1, "data/lost.xml", 1);
     lost.eKey = {};

@@ -166,23 +166,14 @@ void printReport(const casc::StoreVerifyReport& report, ExitCode code, bool json
         out << "result        could not be checked in full; no damage found in the rest\n";
 }
 
-int runVerify(const std::vector<std::string_view>& args, bool progress, std::ostream& out,
-              std::ostream& err) {
-    const auto options = parseVerifyArgs(args);
-    if (!options) {
-        err << "casckit: " << options.error() << "\nTry 'casckit verify --help'.\n";
-        return ExitUsage;
-    }
-    if (options->help) {
-        out << kHelp;
-        return ExitOk;
-    }
+ExitCode verifyFolder(const fs::path& folder, bool json, bool progress, std::ostream& out,
+                      std::ostream& err) {
     casc::StoreVerifyOptions how;
     std::error_code error;
-    const fs::path store = options->folder / how.dataFolder;
+    const fs::path store = folder / how.dataFolder;
     if (!fs::is_directory(store, error)) {
         const bool absent = !error || fs::status(store).type() == fs::file_type::not_found;
-        err << "casckit: " << options->folder << ": "
+        err << "casckit: " << folder << ": "
             << (absent ? "there is no " + how.dataFolder + " folder in it" : error.message())
             << "\n";
         return ExitFolder;
@@ -195,9 +186,9 @@ int runVerify(const std::vector<std::string_view>& args, bool progress, std::ost
         line.update(done, total);
         return true;
     };
-    const std::u8string folder = options->folder.u8string();
+    const std::u8string name = folder.u8string();
     const casc::StoreVerifyReport report =
-        casc::verifyStore(std::string(folder.begin(), folder.end()), how);
+        casc::verifyStore(std::string(name.begin(), name.end()), how);
     line.clear();
 
     ExitCode code = verdict(report);
@@ -205,8 +196,22 @@ int runVerify(const std::vector<std::string_view>& args, bool progress, std::ost
     if (code == ExitNotChecked && fs::status(store / "data", error).type() ==
                                       fs::file_type::not_found)
         code = ExitDamaged;
-    printReport(report, code, options->json, out);
+    printReport(report, code, json, out);
     return code;
+}
+
+int runVerify(const std::vector<std::string_view>& args, bool progress, std::ostream& out,
+              std::ostream& err) {
+    const auto options = parseVerifyArgs(args);
+    if (!options) {
+        err << "casckit: " << options.error() << "\nTry 'casckit verify --help'.\n";
+        return ExitUsage;
+    }
+    if (options->help) {
+        out << kHelp;
+        return ExitOk;
+    }
+    return verifyFolder(options->folder, options->json, progress, out, err);
 }
 
 } // namespace casckit

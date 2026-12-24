@@ -3,9 +3,7 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -13,17 +11,14 @@
 #include <system_error>
 #include <utility>
 
-#include <whiteout/storages/casc/blte_decoder.h>
-#include <whiteout/storages/casc/encoding_editor.h>
-#include <whiteout/storages/casc/manifests.h>
 #include <whiteout/storages/casc/mndx_catalog.h>
+#include <whiteout/storages/casc/raw_store_writer.h>
 
-#include "archive_index.h"
-#include "blob_check.h"
+#include "build_files.h"
 #include "client_files.h"
-#include "md5.h"
-#include "ngdp_text.h"
+#include "install_folder.h"
 #include "output.h"
+#include "verify.h"
 
 namespace casckit {
 namespace {
@@ -32,15 +27,20 @@ namespace fs = std::filesystem;
 namespace casc = whiteout::storages::casc;
 
 constexpr std::string_view kHelp =
-    R"(usage: casckit install --dry-run [options]
+    R"(usage: casckit install <folder> [options]
+       casckit install --dry-run [options]
        casckit install <folder> --client-files-only [options]
 
-Download StarCraft II from Blizzard's content servers. Writing the game data is
-not available yet, so one of the two modes is needed.
+Download StarCraft II from Blizzard's content servers into a new or empty
+folder: the program files, and the game data that the client needs to start
+offline. If it is interrupted, run it again with the same folder: it goes on
+with the same build and languages, and downloads only what is missing.
 
   --dry-run               print what an install needs, and write nothing
-  --client-files-only     write the program files (Versions and Support64). The
-                          folder must be new, empty, or from an earlier run
+  --client-files-only     write only the program files (Versions and Support64).
+                          The folder must be new, empty, or from an earlier run
+                          with this option; the game data cannot be added later
+  --no-verify             do not read all game data again at the end
   --text-locale <l>       language of texts, such as enUS (default: enUS)
   --asset-locale <l>      language of voices (default: enUS)
   --build <n>             this build; it must be live or pinned
@@ -48,276 +48,42 @@ not available yet, so one of the two modes is needed.
   --help                  print this text
 
 exit codes: 0 ok, 2 usage, 3 server not reachable, 4 build not usable,
-            5 folder not usable
+            5 folder not usable or not enough space, 6 game data damaged,
+            7 game data not checked in full
 )";
 
 constexpr std::array<std::string_view, 12> kLocales = {"deDE", "enUS", "esES", "esMX",
                                                        "frFR", "itIT", "koKR", "plPL",
                                                        "ptBR", "ruRU", "zhCN", "zhTW"};
 
-std::unexpected<ResolveError> unusable(std::string message) {
-    return std::unexpected(ResolveError{ExitBuildNotUsable, std::move(message)});
-}
+// --- What an install needs ----------------------------------------------------
 
-// --- Downloading blobs ------------------------------------------------------
-
-/// Where the build's blobs are.
-struct Indexes {
-    std::vector<std::string> archiveKeys;
-    std::vector<std::vector<IndexEntry>> archives;
-    std::vector<IndexEntry> looseFiles;
+struct Needed {
+    std::size_t gameFiles = 0; ///< That the client checks before it starts offline.
+    std::size_t packages = 0;
+    std::uint64_t gameBytes = 0; ///< Of these files, as they are stored.
+    /// All blobs of the store: these files, the ones the client reads without a check, and the
+    /// build's manifests.
+    WantedBlobs store;
+    std::vector<ClientFile> programs;
 };
 
-std::expected<Indexes, ResolveError> fetchIndexes(HttpClient& http, const Cdn& cdn,
-                                                  const ConfigText& cdnConfig) {
-    std::vector<std::string> keys;
-    for (const std::string_view field : {"archives", "file-index"})
-        for (const std::string_view key : cdnConfig.words(field)) {
-            if (!isHexKey(key))
-                return unusable("the CDN config has no usable '" + std::string(field) + "'");
-            keys.emplace_back(key);
-        }
-    std::vector<Download> downloads;
-    for (const std::string& key : keys)
-        downloads.push_back({cdnUrls(cdn, "data", key, ".index"), {}});
-    std::vector<std::vector<IndexEntry>> parsed(keys.size());
-    const auto done = http.getAll(
-        downloads,
-        [&](std::size_t i, const Body& body) {
-            auto entries = parseIndex(*keyFromHex(keys[i]), body);
-            if (!entries)
-                return false;
-            parsed[i] = std::move(*entries);
-            return true;
-        },
-        [](std::size_t, const Body&) { return true; });
-    if (!done)
-        return std::unexpected(toError("archive index", done.error()));
-
-    Indexes result;
-    const std::size_t archives = cdnConfig.words("archives").size();
-    for (std::size_t i = archives; i < parsed.size(); ++i)
-        result.looseFiles.insert(result.looseFiles.end(), parsed[i].begin(), parsed[i].end());
-    parsed.resize(archives);
-    keys.resize(archives);
-    result.archives = std::move(parsed);
-    result.archiveKeys = std::move(keys);
-    return result;
+std::uint64_t totalSize(const WantedBlobs& blobs) {
+    std::uint64_t bytes = 0;
+    for (const auto& [key, size] : blobs)
+        bytes += size;
+    return bytes;
 }
 
-/// EKeys with the encoded sizes, or 0 where the size is not known.
-using WantedBlobs = std::map<Key, std::uint64_t>;
-
-struct BlobPlan {
-    std::vector<Download> downloads;
-    /// For each download, the blobs in it. Offsets count from the start of the download. The only
-    /// blob of a download without a range has all of it, and its size is not set.
-    std::vector<std::vector<IndexEntry>> blobs;
-    std::uint64_t bytes = 0; ///< To download, as far as the sizes are known.
-};
-
-BlobPlan planBlobs(const Cdn& cdn, const Indexes& indexes, const WantedBlobs& wanted) {
-    std::vector<Key> keys;
-    for (const auto& [key, size] : wanted)
-        keys.push_back(key);
-    Located located = locate(std::move(keys), indexes.archives, indexes.looseFiles);
-    for (const Key& key : located.unlisted)
-        located.loose.push_back({key, static_cast<std::uint32_t>(wanted.at(key)), 0});
-
-    BlobPlan plan;
-    for (ArchiveRange& range : mergeRanges(std::move(located.archived))) {
-        plan.downloads.push_back({cdnUrls(cdn, "data", indexes.archiveKeys[range.archive]),
-                                  ByteRange{range.start, range.end}});
-        plan.bytes += range.end - range.start;
-        for (IndexEntry& blob : range.blobs)
-            blob.offset -= static_cast<std::uint32_t>(range.start);
-        plan.blobs.push_back(std::move(range.blobs));
-    }
-    for (const IndexEntry& blob : located.loose) {
-        std::optional<ByteRange> range;
-        if (blob.size > 0)
-            range = {0, blob.size};
-        plan.downloads.push_back({cdnUrls(cdn, "data", toHex(blob.eKey)), range});
-        plan.bytes += blob.size;
-        plan.blobs.push_back({blob});
-    }
-    return plan;
+std::uint64_t totalSize(const std::vector<ClientFile>& list) {
+    std::uint64_t bytes = 0;
+    for (const ClientFile& file : list)
+        bytes += file.size;
+    return bytes;
 }
 
-/// Download the blobs of @p plan. Each is checked against its key and then given to @p use, one
-/// call at a time. @p use returns an error to stop with, if any.
-std::expected<void, ResolveError> fetchBlobs(
-    HttpClient& http, const BlobPlan& plan, const std::string& what,
-    const std::function<std::optional<ResolveError>(const Key&, std::span<const std::uint8_t>)>&
-        use) {
-    const auto bytesOf = [&](std::size_t i, const IndexEntry& blob, const Body& body) {
-        const std::span<const std::uint8_t> all(body);
-        return plan.downloads[i].range ? all.subspan(blob.offset, blob.size) : all;
-    };
-    std::optional<ResolveError> stopped;
-    const auto done = http.getAll(
-        plan.downloads,
-        [&](std::size_t i, const Body& body) {
-            return std::ranges::all_of(plan.blobs[i], [&](const IndexEntry& blob) {
-                return blobDefect(blob.eKey, bytesOf(i, blob, body)).empty();
-            });
-        },
-        [&](std::size_t i, const Body& body) {
-            for (const IndexEntry& blob : plan.blobs[i])
-                if (!stopped)
-                    stopped = use(blob.eKey, bytesOf(i, blob, body));
-            return !stopped;
-        });
-    if (!done)
-        return std::unexpected(toError(what, done.error()));
-    if (stopped)
-        return std::unexpected(std::move(*stopped));
-    return {};
-}
-
-/// The content of a blob, if it is the file named @p cKey.
-std::expected<Body, ResolveError> decode(const std::string& what, const Key& cKey,
-                                         std::span<const std::uint8_t> blob) {
-    casc::BlteRefusal refusal;
-    auto content = casc::decodeBlte(blob, &refusal);
-    if (!content)
-        return unusable(what + ": " +
-                        (refusal.reason == casc::BlteRefusal::Reason::Encrypted
-                             ? "it is encrypted"
-                             : "its data cannot be decoded"));
-    if (md5(*content) != cKey)
-        return unusable(what + ": the content does not match its key");
-    return std::move(*content);
-}
-
-// --- The build's manifests ---------------------------------------------------
-
-/// Downloads and decodes files of a build by their CKeys.
-class BuildFiles {
-public:
-    static std::expected<BuildFiles, ResolveError> open(HttpClient& http,
-                                                        const ResolvedBuild& build) {
-        const auto keys = build.buildText.words("encoding");
-        const auto cKey = keys.empty() ? std::nullopt : keyFromHex(keys.front());
-        const auto eKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
-        if (!cKey || !eKey)
-            return unusable("the build config has no usable 'encoding'");
-
-        // The size lets a large file be fetched in pieces if no index lists it.
-        std::uint64_t size = 0;
-        if (const auto sizes = build.buildText.words("encoding-size"); sizes.size() == 2)
-            std::from_chars(sizes[1].data(), sizes[1].data() + sizes[1].size(), size);
-
-        auto indexes = fetchIndexes(http, build.cdn, build.cdnText);
-        if (!indexes)
-            return std::unexpected(indexes.error());
-        Body blob;
-        const auto done =
-            fetchBlobs(http, planBlobs(build.cdn, *indexes, {{*eKey, size}}), "encoding table",
-                       [&](const Key&, std::span<const std::uint8_t> bytes) {
-                           blob.assign(bytes.begin(), bytes.end());
-                           return std::optional<ResolveError>{};
-                       });
-        if (!done)
-            return std::unexpected(done.error());
-        const auto content = decode("encoding table", *cKey, blob);
-        if (!content)
-            return std::unexpected(content.error());
-        auto table = casc::EncodingEditor::open(*content);
-        if (!table)
-            return unusable("the encoding table has an unknown format");
-        return BuildFiles(http, build.cdn, std::move(*indexes), std::move(blob),
-                          std::move(*table));
-    }
-
-    /// The encoding table as downloaded.
-    std::span<const std::uint8_t> encodingBlob() const {
-        return encodingBlob_;
-    }
-
-    BlobPlan plan(const WantedBlobs& wanted) const {
-        return planBlobs(*cdn_, indexes_, wanted);
-    }
-
-    /// The first of a file's blobs, which is the one the client uses.
-    std::expected<WantedBlobs::value_type, ResolveError> blobOf(const std::string& what,
-                                                                const Key& cKey) const {
-        const auto file = encoding_.findFile(cKey);
-        if (!file || file->blobs.empty())
-            return unusable("the encoding table lacks " + what);
-        return WantedBlobs::value_type{file->blobs.front().eKey, file->blobs.front().encodedSize};
-    }
-
-    std::uint64_t encodedSize(const Key& eKey) const {
-        const auto blob = encoding_.findBlob(eKey);
-        return blob ? blob->encodedSize : 0;
-    }
-
-    /// The file whose CKey is the first word of @p field in the build config.
-    std::expected<Body, ResolveError> fetchManifest(const ConfigText& buildConfig,
-                                                    const std::string& field) {
-        const auto words = buildConfig.words(field);
-        const auto cKey = words.empty() ? std::nullopt : keyFromHex(words.front());
-        if (!cKey)
-            return unusable("the build config has no usable '" + field + "'");
-        const auto wanted = blobOf("the " + field + " manifest", *cKey);
-        if (!wanted)
-            return std::unexpected(wanted.error());
-        std::expected<Body, ResolveError> content;
-        const auto done =
-            fetchBlobs(*http_, plan({*wanted}), field + " manifest",
-                       [&](const Key&, std::span<const std::uint8_t> blob) {
-                           content = decode(field + " manifest", *cKey, blob);
-                           return std::optional<ResolveError>{};
-                       });
-        if (!done)
-            return std::unexpected(done.error());
-        return content;
-    }
-
-private:
-    BuildFiles(HttpClient& http, const Cdn& cdn, Indexes indexes, Body encodingBlob,
-               casc::EncodingEditor encoding)
-        : http_(&http), cdn_(&cdn), indexes_(std::move(indexes)),
-          encodingBlob_(std::move(encodingBlob)), encoding_(std::move(encoding)) {}
-
-    HttpClient* http_;
-    const Cdn* cdn_;
-    Indexes indexes_;
-    Body encodingBlob_;
-    casc::EncodingEditor encoding_;
-};
-
-std::expected<std::vector<ClientFile>, ResolveError> fetchClientFileList(
-    BuildFiles& files, const ConfigText& buildConfig) {
-    const auto content = files.fetchManifest(buildConfig, "install");
-    if (!content)
-        return std::unexpected(content.error());
-    const auto manifest = casc::InstallManifest::open(*content);
-    if (!manifest)
-        return unusable("the install manifest has an unknown format");
-    auto list = selectClientFiles(*manifest);
-    if (!list)
-        return unusable(list.error());
-    return std::move(*list);
-}
-
-std::expected<WantedBlobs, ResolveError> blobsOf(const BuildFiles& files,
-                                                 const std::vector<ClientFile>& list) {
-    WantedBlobs wanted;
-    for (const ClientFile& file : list) {
-        const auto blob = files.blobOf(file.path, file.cKey);
-        if (!blob)
-            return std::unexpected(blob.error());
-        wanted.insert(*blob);
-    }
-    return wanted;
-}
-
-// --- The two modes -----------------------------------------------------------
-
-std::expected<void, ResolveError> dryRun(BuildFiles& files, const ResolvedBuild& build,
-                                         const Locales& locales, std::ostream& out) {
+std::expected<Needed, ResolveError> findNeeded(BuildFiles& files, const ResolvedBuild& build,
+                                               const Locales& locales) {
     const auto root = files.fetchManifest(build.buildText, "root");
     if (!root)
         return std::unexpected(root.error());
@@ -327,33 +93,50 @@ std::expected<void, ResolveError> dryRun(BuildFiles& files, const ResolvedBuild&
     const auto game = selectRequired(catalog->packages(), catalog->records(), locales);
     if (!game)
         return unusable(game.error());
-    WantedBlobs wanted;
-    std::uint64_t gameBytes = 0;
-    for (const RequiredFile& file : game->files) {
-        const auto [blob, isNew] = wanted.emplace(file.eKey, files.encodedSize(file.eKey));
-        if (isNew)
-            gameBytes += blob->second;
-    }
 
-    const auto clientFiles = fetchClientFileList(files, build.buildText);
-    if (!clientFiles)
-        return std::unexpected(clientFiles.error());
-    const auto clientBlobs = blobsOf(files, *clientFiles);
-    if (!clientBlobs)
-        return std::unexpected(clientBlobs.error());
-    std::uint64_t clientBytes = 0;
-    for (const ClientFile& file : *clientFiles)
-        clientBytes += file.size;
+    Needed needed;
+    needed.gameFiles = game->files.size();
+    needed.packages = game->packages;
+    for (const RequiredFile& file : game->files)
+        needed.store.emplace(file.eKey, files.encodedSize(file.eKey));
+    needed.gameBytes = totalSize(needed.store);
+    for (const RequiredFile& file : game->unchecked)
+        needed.store.emplace(file.eKey, files.encodedSize(file.eKey));
+    auto manifests = files.configBlobs(build.buildText);
+    if (!manifests)
+        return std::unexpected(manifests.error());
+    needed.store.merge(*manifests);
 
-    const BlobPlan gamePlan = files.plan(wanted);
-    const BlobPlan clientPlan = files.plan(*clientBlobs);
+    auto programs = fetchClientFileList(files, build.buildText);
+    if (!programs)
+        return std::unexpected(programs.error());
+    needed.programs = std::move(*programs);
+    return needed;
+}
+
+void printNeeded(const Needed& needed, const Locales& locales, std::ostream& out) {
     out << "locales       " << locales.text << " texts, " << locales.assets << " voices\n"
-        << "game data     " << game->files.size() << " files of " << game->packages
-        << " packages, " << megabytes(gameBytes) << "\n"
-        << "programs      " << clientFiles->size() << " files, " << megabytes(clientBytes) << "\n"
-        << "to download   " << megabytes(gamePlan.bytes + clientPlan.bytes) << "\n";
+        << "game data     " << needed.gameFiles << " files of " << needed.packages
+        << " packages, " << megabytes(needed.gameBytes) << "\n"
+        << "programs      " << needed.programs.size() << " files, "
+        << megabytes(totalSize(needed.programs)) << std::endl;
+}
+
+std::expected<void, ResolveError> dryRun(BuildFiles& files, const ResolvedBuild& build,
+                                         const Locales& locales, std::ostream& out) {
+    const auto needed = findNeeded(files, build, locales);
+    if (!needed)
+        return std::unexpected(needed.error());
+    const auto programs = blobsOf(files, needed->programs);
+    if (!programs)
+        return std::unexpected(programs.error());
+    printNeeded(*needed, locales, out);
+    out << "to download   "
+        << megabytes(files.plan(needed->store).bytes + files.plan(*programs).bytes) << "\n";
     return {};
 }
+
+// --- The program files --------------------------------------------------------
 
 /// Why @p folder cannot take the program files, or an empty string. Another install is refused:
 /// it always has files besides these two folders.
@@ -376,23 +159,21 @@ std::string folderProblem(const fs::path& folder) {
     return error ? "cannot read the folder: " + error.message() : "";
 }
 
-std::expected<void, ResolveError> installClientFiles(HttpClient& http, BuildFiles& files,
-                                                     const ResolvedBuild& build,
+/// Download the files of @p list that @p folder does not have.
+std::expected<void, ResolveError> installClientFiles(HttpClient& http, const BuildFiles& files,
+                                                     std::vector<ClientFile> list,
                                                      const fs::path& folder, std::ostream& out) {
-    auto list = fetchClientFileList(files, build.buildText);
-    if (!list)
-        return std::unexpected(list.error());
-    const std::size_t total = list->size();
-    std::erase_if(*list, [&](const ClientFile& file) { return hasClientFile(folder, file); });
-    const auto wanted = blobsOf(files, *list);
+    const std::size_t total = list.size();
+    std::erase_if(list, [&](const ClientFile& file) { return hasClientFile(folder, file); });
+    const auto wanted = blobsOf(files, list);
     if (!wanted)
         return std::unexpected(wanted.error());
     const BlobPlan plan = files.plan(*wanted);
-    out << "programs      " << total << " files, " << total - list->size()
+    out << "programs      " << total << " files, " << total - list.size()
         << " there already, " << megabytes(plan.bytes) << " to download" << std::endl;
 
     std::multimap<Key, const ClientFile*> filesOf;
-    for (const ClientFile& file : *list)
+    for (const ClientFile& file : list)
         filesOf.emplace(files.blobOf(file.path, file.cKey)->first, &file);
     return fetchBlobs(
         http, plan, "program files",
@@ -400,7 +181,7 @@ std::expected<void, ResolveError> installClientFiles(HttpClient& http, BuildFile
             const auto [first, last] = filesOf.equal_range(eKey);
             for (auto it = first; it != last; ++it) {
                 const ClientFile& file = *it->second;
-                const auto content = decode(file.path, file.cKey, blob);
+                const auto content = decodeBlob(file.path, file.cKey, blob);
                 if (!content)
                     return content.error();
                 const std::string problem = writeClientFile(folder, file, *content);
@@ -409,6 +190,251 @@ std::expected<void, ResolveError> installClientFiles(HttpClient& http, BuildFile
             }
             return std::nullopt;
         });
+}
+
+// --- The whole client ---------------------------------------------------------
+
+/// To leave free besides what is written.
+constexpr std::uint64_t kSpareSpace = 1 << 30;
+
+std::unexpected<ResolveError> badFolder(std::string message) {
+    return std::unexpected(ResolveError{ExitFolder, std::move(message)});
+}
+
+std::string utf8(const fs::path& path) {
+    const std::u8string text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+std::span<const std::uint8_t> bytesOf(const std::string& text) {
+    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
+/// What the first run chose, if @p folder has an unfinished install.
+std::expected<std::optional<InstallMarker>, ResolveError> findMarker(
+    const InstallOptions& options) {
+    const auto kind = inspectFolder(options.folder);
+    if (!kind)
+        return badFolder(kind.error());
+    if (*kind == FolderKind::New)
+        return std::nullopt;
+    auto marker = readMarker(options.folder);
+    if (!marker)
+        return badFolder(marker.error());
+    if ((options.build.build && *options.build.build != marker->build) ||
+        (options.textLocaleGiven && options.locales.text != marker->textLocale) ||
+        (options.assetLocaleGiven && options.locales.assets != marker->assetLocale))
+        return badFolder("it has an unfinished install of build " + std::to_string(marker->build) +
+                         " with " + marker->textLocale + " texts and " + marker->assetLocale +
+                         " voices, which cannot be changed; choose another folder, or leave out "
+                         "the options that differ");
+    return std::move(*marker);
+}
+
+/// Open the store of a run that did not finish. All of its data is read.
+std::expected<casc::RawStoreWriter, ResolveError> resumeStore(const fs::path& folder) {
+    casc::RawResumeError why = casc::RawResumeError::None;
+    auto writer = casc::RawStoreWriter::resume(utf8(folder), {}, casc::RawResumeDamage::Refuse,
+                                               &why);
+    if (writer)
+        return std::move(*writer);
+    switch (why) {
+    case casc::RawResumeError::Damaged:
+        return std::unexpected(
+            ResolveError{ExitDamaged, "game data written by an earlier run is damaged, so the "
+                                      "install cannot go on; nothing was deleted. Install into "
+                                      "another folder, and check the disk"});
+    case casc::RawResumeError::Inaccessible:
+        return badFolder("the game data of the earlier run cannot be read or changed");
+    default:
+        return badFolder("its SC2Data folder is not what an earlier run left; choose another "
+                         "folder");
+    }
+}
+
+/// Make @p folder a new store with its marker.
+std::expected<casc::RawStoreWriter, ResolveError> createStore(const fs::path& folder,
+                                                              const InstallMarker& marker) {
+    if (const std::string problem = clearLeftovers(folder); !problem.empty())
+        return badFolder(problem);
+    auto writer = casc::RawStoreWriter::create(utf8(folder));
+    if (!writer)
+        return badFolder("cannot create the game data folder in it");
+    if (const std::string problem = writeMarker(folder, marker); !problem.empty())
+        return badFolder(problem);
+    return std::move(*writer);
+}
+
+/// Everything of a build that is not a blob of the content network's archives.
+struct StoreFiles {
+    std::vector<RawFile> patchIndexes;
+    std::optional<RawFile> patchManifest;
+};
+
+/// Download what @p writer lacks and complete the store.
+std::expected<void, ResolveError> fillStore(HttpClient& http, const BuildFiles& files,
+                                            const ResolvedBuild& build, const Needed& needed,
+                                            const StoreFiles& others, const InstallMarker& marker,
+                                            casc::RawStoreWriter& writer,
+                                            const InstallOptions& options, bool progress,
+                                            std::ostream& out, std::ostream& err) {
+    const auto failed = [&](const std::string& what) {
+        return ResolveError{ExitFolder, "cannot write " + what + ": " + writer.detail()};
+    };
+    // Already here, and one of the largest.
+    if (const auto eKey = keyFromHex(build.buildText.words("encoding")[1]);
+        !writer.hasBlob(*eKey) && !writer.addBlob(*eKey, files.encodingBlob()))
+        return std::unexpected(failed("the encoding table"));
+
+    WantedBlobs missing = needed.store;
+    std::erase_if(missing, [&](const auto& blob) { return writer.hasBlob(blob.first); });
+    const std::uint64_t total = totalSize(missing);
+    out << "game data     " << needed.store.size() - missing.size() << " of "
+        << needed.store.size() << " files there, " << megabytes(total) << " to download"
+        << std::endl;
+    {
+        ProgressLine line("downloaded", progress ? &err : nullptr);
+        std::uint64_t done = 0;
+        const auto fetched = fetchBlobs(
+            http, files.plan(missing), "game data",
+            [&](const Key& eKey,
+                std::span<const std::uint8_t> blob) -> std::optional<ResolveError> {
+                if (!writer.addBlob(eKey, blob))
+                    return failed("the game data");
+                line.update(done += blob.size(), total);
+                return std::nullopt;
+            });
+        if (!fetched)
+            return fetched;
+    }
+    if (others.patchManifest) {
+        const auto eKey = keyFromHex(others.patchManifest->key);
+        if (!writer.hasBlob(*eKey) && !writer.addRawBlob(*eKey, others.patchManifest->bytes))
+            return std::unexpected(failed("the patch manifest"));
+    }
+
+    const auto programs = installClientFiles(http, files, needed.programs, options.folder, out);
+    if (!programs)
+        return programs;
+    for (const ClientFile& file : needed.programs)
+        if (!hasClientFile(options.folder, file))
+            return badFolder(file.path + " is not on the disk as it was written");
+
+    for (const auto& [key, config] : {std::pair(build.buildConfig, build.buildText.text()),
+                                      std::pair(build.cdnConfig, build.cdnText.text())})
+        if (!writer.addConfig(key, bytesOf(config)))
+            return std::unexpected(failed("config " + key));
+    for (const std::vector<RawFile>* const list : {&files.indexFiles(), &others.patchIndexes})
+        for (const RawFile& index : *list)
+            if (!writer.addArchiveIndex(index.key, index.bytes))
+                return std::unexpected(failed("index " + index.key));
+    // The client only needs its own files, so it is given no server to download from.
+    if (!writer.finish(bytesOf(buildInfoText(marker, build.cdn.path, offlineServers()))))
+        return std::unexpected(failed("the store's index"));
+    return {};
+}
+
+std::expected<void, ResolveError> installAll(HttpClient& http, const InstallOptions& options,
+                                             const std::vector<PinList>& pins,
+                                             const InstallEnvironment& environment,
+                                             std::ostream& out, std::ostream& err) {
+    auto marker = findMarker(options);
+    if (!marker)
+        return std::unexpected(marker.error());
+    const bool resuming = marker->has_value();
+    const auto build =
+        resuming ? reopenBuild(http, options.build,
+                               {(*marker)->build, (*marker)->version, (*marker)->buildConfig,
+                                (*marker)->cdnConfig},
+                               pins)
+                 : resolveBuild(http, options.build, pins);
+    if (!build)
+        return std::unexpected(build.error());
+    if (!build->reason.empty())
+        err << "casckit: using a pinned build: " << build->reason << "\n";
+    out << "build         " << build->version
+        << (resuming      ? " (of the unfinished install)"
+            : build->live ? " (live)"
+                          : " (pinned)")
+        << std::endl;
+    if (!resuming)
+        *marker = InstallMarker{build->build,       build->version,       build->buildConfig,
+                                build->cdnConfig, options.locales.text, options.locales.assets};
+    const Locales locales{(*marker)->textLocale, (*marker)->assetLocale};
+
+    auto files = BuildFiles::open(http, *build);
+    if (!files)
+        return std::unexpected(files.error());
+    const auto needed = findNeeded(*files, *build, locales);
+    if (!needed)
+        return std::unexpected(needed.error());
+    StoreFiles others;
+    auto patchIndexes = files->fetchPatchIndexes(build->cdnText);
+    if (!patchIndexes)
+        return std::unexpected(patchIndexes.error());
+    others.patchIndexes = std::move(*patchIndexes);
+    auto patchManifest = files->fetchPatchManifest(build->buildText);
+    if (!patchManifest)
+        return std::unexpected(patchManifest.error());
+    others.patchManifest = std::move(*patchManifest);
+    printNeeded(*needed, locales, out);
+
+    std::uint64_t space = kSpareSpace + totalSize(needed->programs);
+    for (const std::vector<RawFile>* const list :
+         {&files->indexFiles(), &std::as_const(others.patchIndexes)})
+        for (const RawFile& index : *list)
+            space += index.bytes.size();
+    const auto checkSpace = [&](std::uint64_t blobs) {
+        return spaceProblem(options.folder, space + blobs, environment.space);
+    };
+    if (!resuming)
+        if (const std::string problem = checkSpace(totalSize(needed->store)); !problem.empty())
+            return badFolder(problem);
+    if (resuming)
+        out << "reading what the earlier run downloaded" << std::endl;
+    auto writer = resuming ? resumeStore(options.folder) : createStore(options.folder, **marker);
+    if (!writer)
+        return std::unexpected(writer.error());
+    if (resuming) {
+        std::uint64_t missing = 0;
+        for (const auto& [key, size] : needed->store)
+            missing += writer->hasBlob(key) ? 0 : size;
+        if (const std::string problem = checkSpace(missing); !problem.empty())
+            return badFolder(problem);
+    }
+
+    auto filled = fillStore(http, *files, *build, *needed, others, **marker, *writer, options,
+                            environment.progress, out, err);
+    if (!filled)
+        filled.error().message += "\nWhat was downloaded is kept. Run the same command again to "
+                                  "go on";
+    return filled;
+}
+
+int runInstallAll(HttpClient& http, const InstallOptions& options,
+                  const std::vector<PinList>& pins, const InstallEnvironment& environment,
+                  std::ostream& out, std::ostream& err) {
+    if (const auto done = installAll(http, options, pins, environment, out, err); !done) {
+        err << "casckit: ";
+        if (done.error().code == ExitFolder || done.error().code == ExitDamaged)
+            err << options.folder << ": ";
+        err << done.error().message << "\n";
+        return done.error().code;
+    }
+    if (options.verify) {
+        out << "reading all game data again to check it" << std::endl;
+        const ExitCode code = verifyFolder(options.folder, false, environment.progress, out, err);
+        if (code != ExitOk) {
+            err << "casckit: " << options.folder
+                << (code == ExitNotChecked
+                        ? ": some game data could not be read; run 'casckit verify' on it\n"
+                        : ": the install is damaged and cannot be repaired; nothing was deleted. "
+                          "Install into another folder, and check the disk\n");
+            return code;
+        }
+    }
+    out << "done" << std::endl;
+    return ExitOk;
 }
 
 } // namespace
@@ -423,6 +449,8 @@ std::expected<InstallOptions, std::string> parseInstallArgs(
             options.dryRun = true;
         } else if (name == "--client-files-only") {
             options.clientFilesOnly = true;
+        } else if (name == "--no-verify") {
+            options.verify = false;
         } else if (name == "--help" || name == "-h") {
             options.help = true;
         } else if (name == "--text-locale" || name == "--asset-locale") {
@@ -435,7 +463,9 @@ std::expected<InstallOptions, std::string> parseInstallArgs(
                 return std::unexpected("unknown locale '" + std::string(args[i]) +
                                        "'; the locales are " + known);
             }
-            (name == "--text-locale" ? options.locales.text : options.locales.assets) = args[i];
+            const bool text = name == "--text-locale";
+            (text ? options.locales.text : options.locales.assets) = args[i];
+            (text ? options.textLocaleGiven : options.assetLocaleGiven) = true;
         } else if (name == "--build" || name == "--cdn-region") {
             forResolve.push_back(args[i]);
             if (i + 1 < args.size())
@@ -456,16 +486,16 @@ std::expected<InstallOptions, std::string> parseInstallArgs(
         return options;
     if (options.dryRun && options.clientFilesOnly)
         return std::unexpected("--dry-run and --client-files-only exclude each other");
-    if (!options.dryRun && !options.clientFilesOnly)
-        return std::unexpected("writing the game data is not available yet; "
-                               "use --dry-run or --client-files-only");
-    if (options.clientFilesOnly && options.folder.empty())
+    if (!options.verify && (options.dryRun || options.clientFilesOnly))
+        return std::unexpected("--no-verify is only for a full install");
+    if (!options.dryRun && options.folder.empty())
         return std::unexpected("which folder?");
     return options;
 }
 
 int runInstall(const std::vector<std::string_view>& args, HttpClient& http,
-               const std::vector<PinList>& pins, std::ostream& out, std::ostream& err) {
+               const std::vector<PinList>& pins, std::ostream& out, std::ostream& err,
+               const InstallEnvironment& environment) {
     const auto options = parseInstallArgs(args);
     if (!options) {
         err << "casckit: " << options.error() << "\nTry 'casckit install --help'.\n";
@@ -475,6 +505,8 @@ int runInstall(const std::vector<std::string_view>& args, HttpClient& http,
         out << kHelp;
         return ExitOk;
     }
+    if (!options->dryRun && !options->clientFilesOnly)
+        return runInstallAll(http, *options, pins, environment, out, err);
     if (options->clientFilesOnly) {
         const std::string problem = folderProblem(options->folder);
         if (!problem.empty()) {
@@ -494,9 +526,12 @@ int runInstall(const std::vector<std::string_view>& args, HttpClient& http,
         auto files = BuildFiles::open(http, *build);
         if (!files)
             return std::unexpected(files.error());
-        return options->dryRun
-                   ? dryRun(*files, *build, options->locales, out)
-                   : installClientFiles(http, *files, *build, options->folder, out);
+        if (options->dryRun)
+            return dryRun(*files, *build, options->locales, out);
+        auto list = fetchClientFileList(*files, build->buildText);
+        if (!list)
+            return std::unexpected(list.error());
+        return installClientFiles(http, *files, std::move(*list), options->folder, out);
     };
     const auto done = run();
     if (!done) {

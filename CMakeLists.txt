@@ -37,9 +37,11 @@ find_package(Threads REQUIRED)
 add_library(casckit_core STATIC
     src/archive_index.cpp
     src/blob_check.cpp
+    src/build_files.cpp
     src/client_files.cpp
     src/http.cpp
     src/install.cpp
+    src/install_folder.cpp
     src/md5.cpp
     src/ngdp_text.cpp
     src/output.cpp

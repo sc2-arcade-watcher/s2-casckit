@@ -14,8 +14,10 @@ include(Catch)
 add_executable(casckit_tests
     archive_index_test.cpp
     blob_check_test.cpp
+    build_files_test.cpp
     client_files_test.cpp
     http_test.cpp
+    install_folder_test.cpp
     install_test.cpp
     md5_test.cpp
     ngdp_text_test.cpp

@@ -36,10 +36,14 @@ struct RequiredSet {
     std::vector<RequiredFile> files; ///< One for each content, sorted by CKey.
     std::size_t packages = 0;        ///< Required packages, with files or not.
     std::size_t records = 0;         ///< Required paths. Several can have the same content.
+    /// Files below the `versions` and `shaders` folders of required packages. The client does not
+    /// check them, but reads them when it starts. One for each content that is not in `files`,
+    /// sorted by CKey.
+    std::vector<RequiredFile> unchecked;
 };
 
-/// Select the files of all required packages, without the `versions` and `shaders` folders that the
-/// client does not check either.
+/// Select the files of all required packages. Those in their `versions` and `shaders` folders,
+/// which the client does not check, go to `unchecked` and are not counted in `records`.
 /// @param packages MndxCatalog::packages().
 /// @param records  MndxCatalog::records() of a catalog opened with its encoding table.
 /// @return The files, or a message for the user if one is not in the encoding table.
