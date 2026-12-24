@@ -12,6 +12,8 @@ list(APPEND CMAKE_MODULE_PATH "${catch2_SOURCE_DIR}/extras")
 include(Catch)
 
 add_executable(casckit_tests
+    archive_index_test.cpp
+    blob_check_test.cpp
     http_test.cpp
     md5_test.cpp
     ngdp_text_test.cpp

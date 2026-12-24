@@ -30,3 +30,16 @@ TEST_CASE("md5Hex pads correctly around the block size") {
     CHECK(md5(std::string(56, 'x')) == "668a72d5ba17f08e62dabcafad6db14b");
     CHECK(md5(std::string(64, 'x')) == "c1bb4f81d892b2d57947682aeb252456");
 }
+
+TEST_CASE("keys and their hex form") {
+    const std::string hex = "00112233445566778899aabbccddeeff";
+    const auto key = casckit::keyFromHex(hex);
+    REQUIRE(key);
+    CHECK((*key)[1] == 0x11);
+    CHECK((*key)[15] == 0xff);
+    CHECK(casckit::toHex(*key) == hex);
+    CHECK_FALSE(casckit::keyFromHex(""));
+    CHECK_FALSE(casckit::keyFromHex(hex + "0"));
+    CHECK_FALSE(casckit::keyFromHex("00112233445566778899AABBCCDDEEFF"));
+    CHECK_FALSE(casckit::keyFromHex("0011223344556677 899aabbccddeeff"));
+}

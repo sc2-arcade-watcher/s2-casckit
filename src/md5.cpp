@@ -63,7 +63,7 @@ void processBlock(std::array<std::uint32_t, 4>& state, const std::uint8_t* block
 
 } // namespace
 
-std::string md5Hex(std::span<const std::uint8_t> data) {
+Key md5(std::span<const std::uint8_t> data) {
     std::array<std::uint32_t, 4> state = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476};
     std::size_t done = 0;
     for (; data.size() - done >= 64; done += 64)
@@ -82,14 +82,41 @@ std::string md5Hex(std::span<const std::uint8_t> data) {
     for (std::size_t at = 0; at < end; at += 64)
         processBlock(state, tail.data() + at);
 
+    Key key;
+    for (std::size_t i = 0; i < key.size(); ++i)
+        key[i] = static_cast<std::uint8_t>(state[i / 4] >> (8 * (i % 4)));
+    return key;
+}
+
+std::string md5Hex(std::span<const std::uint8_t> data) {
+    return toHex(md5(data));
+}
+
+std::string toHex(const Key& key) {
     std::string hex;
-    for (const std::uint32_t word : state)
-        for (int i = 0; i < 4; ++i) {
-            const std::uint32_t byte = (word >> (8 * i)) & 0xff;
-            hex += "0123456789abcdef"[byte >> 4];
-            hex += "0123456789abcdef"[byte & 15];
-        }
+    hex.reserve(2 * key.size());
+    for (const std::uint8_t byte : key) {
+        hex += "0123456789abcdef"[byte >> 4];
+        hex += "0123456789abcdef"[byte & 15];
+    }
     return hex;
+}
+
+std::optional<Key> keyFromHex(std::string_view hex) {
+    Key key;
+    if (hex.size() != 2 * key.size())
+        return std::nullopt;
+    const auto digit = [](char c) {
+        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+    };
+    for (std::size_t i = 0; i < key.size(); ++i) {
+        const int high = digit(hex[2 * i]);
+        const int low = digit(hex[2 * i + 1]);
+        if (high < 0 || low < 0)
+            return std::nullopt;
+        key[i] = static_cast<std::uint8_t>(high << 4 | low);
+    }
+    return key;
 }
 
 } // namespace casckit
