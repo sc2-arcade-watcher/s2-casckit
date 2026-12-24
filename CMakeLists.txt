@@ -41,12 +41,13 @@ add_library(casckit_core STATIC
     src/md5.cpp
     src/ngdp_text.cpp
     src/pins.cpp
+    src/required_set.cpp
     src/resolve.cpp
 )
 target_include_directories(casckit_core
     PUBLIC src
     PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(casckit_core PUBLIC whiteout_core Threads::Threads)
+target_link_libraries(casckit_core PUBLIC whiteout_casc whiteout_core Threads::Threads)
 
 add_executable(casckit src/main.cpp)
 target_link_libraries(casckit PRIVATE casckit_core)

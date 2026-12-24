@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// Which game files the client needs on the disk to start offline.
+#pragma once
+
+#include <cstddef>
+#include <expected>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <whiteout/storages/casc/types.h>
+
+#include "md5.h"
+
+namespace casckit {
+
+/// The client's two language settings, such as `enUS`. Each adds its own files.
+struct Locales {
+    std::string text = "enUS";
+    std::string assets = "enUS";
+};
+
+/// Whether the client's offline check covers @p package, a package path of the root manifest. It
+/// does for packages below `mods` and `campaigns` that are a mod or a campaign themselves, or whose
+/// name starts with `base` or `teen` or is one of the two locales.
+bool isRequiredPackage(std::string_view package, const Locales& locales);
+
+struct RequiredFile {
+    Key cKey{};
+    Key eKey{};
+};
+
+struct RequiredSet {
+    std::vector<RequiredFile> files; ///< One for each content, sorted by CKey.
+    std::size_t packages = 0;        ///< Required packages, with files or not.
+    std::size_t records = 0;         ///< Required paths. Several can have the same content.
+};
+
+/// Select the files of all required packages, without the `versions` and `shaders` folders that the
+/// client does not check either.
+/// @param packages MndxCatalog::packages().
+/// @param records  MndxCatalog::records() of a catalog opened with its encoding table.
+/// @return The files, or a message for the user if one is not in the encoding table.
+std::expected<RequiredSet, std::string> selectRequired(
+    const std::vector<std::string>& packages,
+    std::span<const whiteout::storages::casc::MndxRecord> records, const Locales& locales);
+
+} // namespace casckit

@@ -18,6 +18,7 @@ add_executable(casckit_tests
     md5_test.cpp
     ngdp_text_test.cpp
     pins_test.cpp
+    required_set_test.cpp
     resolve_test.cpp
 )
 target_link_libraries(casckit_tests PRIVATE casckit_core Catch2::Catch2WithMain)
