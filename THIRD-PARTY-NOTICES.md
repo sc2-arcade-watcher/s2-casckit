@@ -54,5 +54,6 @@ copyright notice, license conditions, and disclaimer as required
 by the BSD-3-Clause License.
 ```
 
-WhiteoutLib contains or derives from further third-party components. Their notices are in its
+WhiteoutLib contains or derives from further third-party components. Their notices are in
+`THIRD-PARTY-NOTICES-WhiteoutLib.md` beside a built program, and in the source in its
 [`THIRD-PARTY-NOTICES.md`](https://github.com/sc2-arcade-watcher/WhiteoutLib/blob/s2-casckit-integration/THIRD-PARTY-NOTICES.md).

@@ -1,0 +1,104 @@
+name: Package
+
+# Builds the program so that it runs on other computers. Started by hand; the packages are left as
+# artifacts of the run. Nothing is released.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    # Built against glibc 2.28, so it runs on distributions from about 2019 on.
+    container: quay.io/pypa/manylinux_2_28_x86_64:2026.12.19-1@sha256:70ef1f19865cfe172f19bc340a8937d119f29a00822803ae3f1880a6e5ae4de7
+    outputs:
+      name: ${{ steps.pack.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - run: dnf install -y libcurl-devel
+      - run: cmake --preset standalone
+      - run: cmake --build --preset standalone --parallel
+      - run: ctest --preset standalone
+      - name: Pack
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(build/standalone/casckit --version | cut -d' ' -f2)
+          name="casckit-$version-${GITHUB_SHA::7}-linux-x86_64"
+          cmake --install build/standalone --prefix "$name" --strip
+          tar -czf "$name.tar.gz" "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Check what the program needs
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="${{ steps.pack.outputs.name }}/casckit"
+          needed=$(objdump -p "$exe" | awk '/NEEDED/ {print $2}')
+          echo "$needed"
+          if grep -vE '^(libc|libm|libdl|libpthread|librt|ld-linux-x86-64)\.so\.[0-9]+$' <<< "$needed"; then
+            echo "::error::it needs a library that not every system has"
+            exit 1
+          fi
+          newest=$(objdump -T "$exe" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)
+          echo "$newest"
+          test "$(printf '%s\nGLIBC_2.28\n' "$newest" | sort -V | tail -1)" = GLIBC_2.28
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: ${{ steps.pack.outputs.name }}.tar.gz
+          if-no-files-found: error
+
+  # On another distribution than the one it was built on, with that one's libcurl.
+  try-linux:
+    needs: linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.linux.outputs.name }}
+      - run: tar -xzf "${{ needs.linux.outputs.name }}.tar.gz"
+      - run: ls -l "${{ needs.linux.outputs.name }}"
+      - run: ./${{ needs.linux.outputs.name }}/casckit resolve
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - run: cmake --preset standalone
+      - run: cmake --build --preset standalone --parallel
+      - run: ctest --preset standalone
+      - name: Pack
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(build/standalone/Release/casckit.exe --version | tr -d '\r' | cut -d' ' -f2)
+          name="casckit-$version-${GITHUB_SHA::7}-windows-x64"
+          cmake --install build/standalone --config Release --prefix "$name"
+          7z a "$name.zip" "$name" > /dev/null
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Check what the program needs
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="${{ steps.pack.outputs.name }}/casckit.exe"
+          ls -l "${{ steps.pack.outputs.name }}"
+          dlls=$(grep -aoiE '[a-z0-9_-]+\.dll' "$exe" | sort -uf)
+          echo "$dlls"
+          if grep -iE '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt|concrt)' <<< "$dlls"; then
+            echo "::error::it needs the Visual C++ runtime"
+            exit 1
+          fi
+          "$exe" resolve
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: ${{ steps.pack.outputs.name }}.zip
+          if-no-files-found: error

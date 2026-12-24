@@ -17,11 +17,19 @@
       "inherits": "release",
       "binaryDir": "${sourceDir}/build/debug",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "standalone",
+      "displayName": "Release that runs on other computers",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/standalone",
+      "cacheVariables": { "CASCKIT_STANDALONE": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release", "configuration": "Release" },
-    { "name": "debug", "configurePreset": "debug", "configuration": "Debug" }
+    { "name": "debug", "configurePreset": "debug", "configuration": "Debug" },
+    { "name": "standalone", "configurePreset": "standalone", "configuration": "Release" }
   ],
   "testPresets": [
     {
@@ -31,6 +39,7 @@
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error" }
     },
-    { "name": "debug", "inherits": "release", "configurePreset": "debug", "configuration": "Debug" }
+    { "name": "debug", "inherits": "release", "configurePreset": "debug", "configuration": "Debug" },
+    { "name": "standalone", "inherits": "release", "configurePreset": "standalone" }
   ]
 }

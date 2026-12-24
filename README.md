@@ -120,6 +120,10 @@ ctest --preset release
 The program is `build/release/casckit` (`build\release\Release\casckit.exe` with the Visual Studio generator). The tests
 download Catch2; `-DCASCKIT_BUILD_TESTS=OFF` leaves them out.
 
+With the preset `standalone` instead of `release`, the program also runs on computers without the compiler's runtime; on
+Linux it then loads the system's libcurl when it needs it. `cmake --install build/standalone --prefix <folder>` puts it into
+a folder together with the license texts that must go with it.
+
 ## License
 
 BSD-3-Clause, see [LICENSE](LICENSE). The library it uses, WhiteoutLib, is BSD-3-Clause too; its notices are in

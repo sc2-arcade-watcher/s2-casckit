@@ -8,6 +8,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(CASCKIT_BUILD_TESTS "Build the unit tests (downloads Catch2)" ON)
 option(CASCKIT_WARNINGS_AS_ERRORS "Treat compiler warnings in casckit's own code as errors" OFF)
+option(CASCKIT_STANDALONE "Build a program that needs no compiler runtime on the computer it runs on" OFF)
+
+if(CASCKIT_STANDALONE)
+    # https://cmake.org/cmake/help/latest/variable/CMAKE_MSVC_RUNTIME_LIBRARY.html
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # libcurl is loaded when it is needed, whichever build of it the system has.
+    set(WHITEOUT_CURL_DLOPEN ON)
+endif()
 
 # --- WhiteoutLib ------------------------------------------------------------
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/WhiteoutLib/CMakeLists.txt")
@@ -60,6 +68,15 @@ target_link_libraries(casckit_core PUBLIC whiteout_casc whiteout_core Threads::T
 add_executable(casckit src/main.cpp)
 target_link_libraries(casckit PRIVATE casckit_core)
 target_compile_definitions(casckit PRIVATE CASCKIT_VERSION="${PROJECT_VERSION}")
+if(CASCKIT_STANDALONE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(casckit PRIVATE -static-libstdc++ -static-libgcc)
+endif()
+
+# The program with everything its licenses ask for.
+install(TARGETS casckit RUNTIME DESTINATION .)
+install(FILES LICENSE README.md THIRD-PARTY-NOTICES.md DESTINATION .)
+install(FILES external/WhiteoutLib/THIRD-PARTY-NOTICES.md DESTINATION .
+        RENAME THIRD-PARTY-NOTICES-WhiteoutLib.md)
 
 function(casckit_warnings target)
     if(MSVC)
