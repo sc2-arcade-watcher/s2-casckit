@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// All keys, builds and hosts here are made up.
+#include <catch2/catch_test_macros.hpp>
+
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fake_http.h"
+#include "md5.h"
+#include "resolve.h"
+
+using namespace casckit;
+using Args = std::vector<std::string_view>;
+
+namespace {
+
+const std::string kVersions = "https://us.version.battle.net/v2/products/s2c/versions";
+const std::string kCdns = "https://us.version.battle.net/v2/products/s2c/cdns";
+const std::string kExe = "0123456789abcdef0123456789abcdef";
+
+std::string key(char c) {
+    return std::string(32, c);
+}
+
+std::string md5(const std::string& text) {
+    return md5Hex(std::vector<std::uint8_t>(text.begin(), text.end()));
+}
+
+struct Build {
+    std::string buildText;
+    std::string cdnText;
+    std::string buildKey = md5(buildText);
+    std::string cdnKey = md5(cdnText);
+};
+
+Build makeBuild(const std::string& name, const std::string& archives) {
+    return {"# Build Configuration\n\nroot = " + key('1') + "\ninstall = " + key('2') + " " +
+                key('3') + "\nencoding = " + key('4') + " " + key('5') + "\nbuild-name = " + name +
+                "\n",
+            "archives = " + archives + "\n"};
+}
+
+/// A version server with build 300 live, and hosts that have builds 300, 200 and 100.
+struct World {
+    Build live = makeBuild("B300", key('a') + " " + key('b') + " " + key('c'));
+    Build pin200 = makeBuild("B200", key('a') + " " + key('b'));
+    Build pin100 = makeBuild("B100", key('a'));
+    FakeHttp fake;
+    HttpClient http{fake, fastOptions()};
+    std::vector<PinList> pins;
+    std::ostringstream out;
+    std::ostringstream err;
+
+    World() {
+        fake.answers[kVersions] = {FakeHttp::ok(versions(live.buildKey, live.cdnKey))};
+        fake.answers[kCdns] = {FakeHttp::ok(
+            "Name!STRING:0|Path!STRING:0|Hosts!STRING:0|Servers!STRING:0|ConfigPath!STRING:0\n"
+            "us|tpr/x|plain.test two.test|http://plain.test/?maxhosts=4 "
+            "https://one.test/?maxhosts=4&fallback=1 https://two.test/?maxhosts=4|tpr/configs\n"
+            "cn|tpr/x|cn.test|https://cn.test/|tpr/configs\n"
+            "eu|tpr/x|eu.test||tpr/configs\n")};
+        for (const Build* b : {&live, &pin200, &pin100})
+            for (const std::string host : {"one.test", "two.test", "cn.test", "eu.test"}) {
+                put(host, "config", b->buildKey, "", b->buildText);
+                put(host, "config", b->cdnKey, "", b->cdnText);
+            }
+        for (const std::string host : {"one.test", "two.test"}) {
+            put(host, "data", kExe, "", "MZ");
+            for (const char c : {'a', 'b', 'c'})
+                put(host, "data", key(c), ".index", "index");
+        }
+        const Cdn us{"tpr/x", {"https://one.test", "https://two.test"}};
+        pins = {{"s2c",
+                 {{200, "5.0.0.200", pin200.buildKey, pin200.cdnKey, kExe},
+                  {100, "5.0.0.100", pin100.buildKey, pin100.cdnKey, kExe}},
+                 {{"us", us}}}};
+    }
+
+    static std::string versions(const std::string& build, const std::string& cdn) {
+        return "Region!STRING:0|BuildConfig!HEX:16|CDNConfig!HEX:16|KeyRing!HEX:16|BuildId!DEC:4|"
+               "VersionsName!String:0|ProductConfig!HEX:16\n## seqn = 1\ncn|" +
+               build + "|" + cdn + "||300|5.0.0.300|" + key('9') + "\n";
+    }
+
+    static std::string url(const std::string& host, const std::string& kind, const std::string& k,
+                           const std::string& suffix) {
+        return "https://" + host + "/tpr/x/" + kind + "/" + k.substr(0, 2) + "/" + k.substr(2, 2) +
+               "/" + k + suffix;
+    }
+    void put(const std::string& host, const std::string& kind, const std::string& k,
+             const std::string& suffix, const std::string& body) {
+        fake.answers[url(host, kind, k, suffix)] = {FakeHttp::ok(body)};
+    }
+    /// Remove a file from every host.
+    void drop(const std::string& k) {
+        std::erase_if(fake.answers,
+                      [&](const auto& a) { return a.first.find(k) != std::string::npos; });
+    }
+
+    std::expected<ResolvedBuild, ResolveError> resolve(ResolveOptions options = {}) {
+        return resolveBuild(http, options, pins);
+    }
+    int run(const Args& args) {
+        return runResolve(args, http, pins, out, err);
+    }
+};
+
+ResolveOptions forBuild(std::uint32_t build) {
+    ResolveOptions options;
+    options.build = build;
+    return options;
+}
+
+bool contains(const std::string& text, std::string_view part) {
+    return text.find(part) != std::string::npos;
+}
+
+} // namespace
+
+TEST_CASE("parseResolveArgs") {
+    const auto none = parseResolveArgs({});
+    REQUIRE(none);
+    CHECK(none->product == "s2c");
+    CHECK(none->versionRegion == "cn");
+    CHECK(none->cdnRegion == "us");
+    CHECK_FALSE(none->build);
+
+    const auto all = parseResolveArgs({"--product", "s2", "--version-region", "eu", "--cdn-region",
+                                       "kr", "--build", "98370", "--json", "--check-pin"});
+    REQUIRE(all);
+    CHECK(all->product == "s2");
+    CHECK(all->versionRegion == "eu");
+    CHECK(all->cdnRegion == "kr");
+    CHECK(all->build == 98370u);
+    CHECK(all->json);
+    CHECK(all->checkPin);
+
+    CHECK_FALSE(parseResolveArgs({"--build"}));
+    CHECK_FALSE(parseResolveArgs({"--build", "12x"}));
+    CHECK_FALSE(parseResolveArgs({"--build", "-1"}));
+    CHECK_FALSE(parseResolveArgs({"--build", "99999999999"}));
+    CHECK_FALSE(parseResolveArgs({"--product", "../s2"}));
+    CHECK_FALSE(parseResolveArgs({"--cdn-region", ""}));
+    CHECK_FALSE(parseResolveArgs({"--nope"}));
+    CHECK_FALSE(parseResolveArgs({"extra"}));
+}
+
+TEST_CASE("cdnUrls") {
+    const Cdn cdn{"tpr/x", {"https://one.test", "https://two.test"}};
+    CHECK(cdnUrls(cdn, "data", "abcdef", ".index") ==
+          std::vector<std::string>{"https://one.test/tpr/x/data/ab/cd/abcdef.index",
+                                   "https://two.test/tpr/x/data/ab/cd/abcdef.index"});
+}
+
+TEST_CASE("resolve takes the live build and the https servers of the region") {
+    World w;
+    const auto r = w.resolve();
+    REQUIRE(r);
+    CHECK(r->live);
+    CHECK(r->reason.empty());
+    CHECK(r->build == 300);
+    CHECK(r->version == "5.0.0.300");
+    CHECK(r->buildConfig == w.live.buildKey);
+    CHECK(r->cdnConfig == w.live.cdnKey);
+    CHECK(r->cdn.path == "tpr/x");
+    CHECK(r->cdn.servers == std::vector<std::string>{"https://one.test", "https://two.test"});
+    CHECK(r->archives == 3);
+}
+
+TEST_CASE("a region without a server list uses its host names") {
+    World w;
+    ResolveOptions options;
+    options.cdnRegion = "eu";
+    const auto r = w.resolve(options);
+    REQUIRE(r);
+    CHECK(r->cdn.servers == std::vector<std::string>{"https://eu.test"});
+}
+
+TEST_CASE("resolve falls back to the newest pin and says why") {
+    World w;
+    std::string expected;
+    SECTION("version server down") {
+        w.fake.downHosts = {"us.version.battle.net"};
+        expected = "connection refused";
+    }
+    SECTION("no row for the region") {
+        w.fake.answers[kVersions] = {FakeHttp::ok("Region!STRING:0|BuildConfig!HEX:16\nus|x\n")};
+        expected = "cn";
+    }
+    SECTION("answer is not a table") {
+        w.fake.answers[kVersions] = {FakeHttp::ok("<html></html>")};
+        expected = "version";
+    }
+    SECTION("malformed key") {
+        w.fake.answers[kVersions] = {FakeHttp::ok(World::versions("../x", w.live.cdnKey))};
+        expected = "BuildConfig";
+    }
+    SECTION("live build config missing") {
+        w.drop(w.live.buildKey);
+        expected = w.live.buildKey;
+    }
+    SECTION("live CDN config damaged on every host") {
+        for (const std::string host : {"one.test", "two.test"})
+            w.put(host, "config", w.live.cdnKey, "", "archives = " + key('f') + "\n");
+        expected = w.live.cdnKey;
+    }
+    const auto r = w.resolve();
+    REQUIRE(r);
+    CHECK_FALSE(r->live);
+    CHECK(r->build == 200);
+    CHECK(r->buildConfig == w.pin200.buildKey);
+    CHECK(r->archives == 2);
+    INFO(r->reason);
+    CHECK(contains(r->reason, expected));
+}
+
+TEST_CASE("a config with the right key but without the needed fields is not usable") {
+    World w;
+    const std::string empty = "# nothing here\n";
+    w.fake.answers[kVersions] = {FakeHttp::ok(World::versions(md5(empty), w.live.cdnKey))};
+    w.put("one.test", "config", md5(empty), "", empty);
+    const auto r = w.resolve();
+    REQUIRE(r);
+    CHECK_FALSE(r->live);
+    CHECK(contains(r->reason, "root"));
+}
+
+TEST_CASE("resolve --build picks the live build or a pin") {
+    World w;
+    const auto live = w.resolve(forBuild(300));
+    REQUIRE(live);
+    CHECK(live->live);
+
+    const auto pin = w.resolve(forBuild(100));
+    REQUIRE(pin);
+    CHECK_FALSE(pin->live);
+    CHECK(pin->build == 100);
+    CHECK(contains(pin->reason, "300"));
+
+    const auto unknown = w.resolve(forBuild(150));
+    REQUIRE_FALSE(unknown);
+    CHECK(unknown.error().code == ExitBuildNotUsable);
+}
+
+TEST_CASE(
+    "resolve --build of an unknown build is a network error if the live build is unknown too") {
+    World w;
+    w.fake.downHosts = {"us.version.battle.net"};
+    const auto r = w.resolve(forBuild(300));
+    REQUIRE_FALSE(r);
+    CHECK(r.error().code == ExitNetwork);
+}
+
+TEST_CASE("resolve fails when no configs can be checked") {
+    World w;
+    SECTION("nothing reachable") {
+        w.fake.downHosts = {"us.version.battle.net", "one.test", "two.test"};
+        const auto r = w.resolve();
+        REQUIRE_FALSE(r);
+        CHECK(r.error().code == ExitNetwork);
+    }
+    SECTION("live build and pin gone from the hosts") {
+        w.drop(w.live.buildKey);
+        w.drop(w.pin200.buildKey);
+        const auto r = w.resolve();
+        REQUIRE_FALSE(r);
+        CHECK(r.error().code == ExitBuildNotUsable);
+    }
+    SECTION("no pins for the product") {
+        w.pins.clear();
+        w.drop(w.live.buildKey);
+        const auto r = w.resolve();
+        REQUIRE_FALSE(r);
+        CHECK(r.error().code == ExitBuildNotUsable);
+    }
+}
+
+TEST_CASE("an unknown CDN region is a usage error") {
+    World w;
+    ResolveOptions options;
+    options.cdnRegion = "xx";
+    const auto r = w.resolve(options);
+    REQUIRE_FALSE(r);
+    CHECK(r.error().code == ExitUsage);
+}
+
+TEST_CASE("resolve prints text") {
+    World w;
+    CHECK(w.run({}) == ExitOk);
+    CHECK(contains(w.out.str(), "300"));
+    CHECK(contains(w.out.str(), w.live.buildKey));
+    CHECK(w.err.str().empty());
+
+    w.fake.downHosts = {"us.version.battle.net"};
+    CHECK(w.run({}) == ExitOk);
+    CHECK(contains(w.out.str(), w.pin200.buildKey));
+    CHECK(contains(w.err.str(), "connection refused"));
+}
+
+TEST_CASE("resolve --json prints one object") {
+    World w;
+    CHECK(w.run({"--json"}) == ExitOk);
+    CHECK(w.out.str() == "{\"product\":\"s2c\",\"source\":\"live\",\"reason\":null,\"build\":300,"
+                         "\"version\":\"5.0.0.300\",\"build_config\":\"" +
+                             w.live.buildKey + "\",\"cdn_config\":\"" + w.live.cdnKey +
+                             "\",\"cdn\":{\"path\":\"tpr/x\",\"servers\":[\"https://one.test\","
+                             "\"https://two.test\"]},\"archives\":3}\n");
+}
+
+TEST_CASE("resolve --json escapes the reason") {
+    World w;
+    w.fake.answers[kVersions] = {
+        FakeHttp::ok("Region!STRING:0|BuildConfig!HEX:16\ncn|a\"b\\c\x01\n")};
+    CHECK(w.run({"--json"}) == ExitOk);
+    CHECK(contains(w.out.str(), "a\\\"b\\\\c\\u0001"));
+}
+
+TEST_CASE("resolve exit codes and messages") {
+    World w;
+    CHECK(w.run({"--nope"}) == ExitUsage);
+    CHECK(contains(w.err.str(), "--nope"));
+    CHECK(w.out.str().empty());
+    CHECK(w.run({"--help"}) == ExitOk);
+    CHECK(contains(w.out.str(), "--check-pin"));
+    CHECK(w.run({"--build", "150"}) == ExitBuildNotUsable);
+    CHECK(contains(w.err.str(), "150"));
+}
+
+TEST_CASE("resolve --check-pin asks for the configs, the exe and every archive index") {
+    World w;
+    CHECK(w.run({"--check-pin"}) == ExitOk);
+    CHECK(contains(w.out.str(), "200"));
+    CHECK(contains(w.out.str(), "100"));
+    // Pin 200: exe + 2 indexes. Pin 100: exe + 1 index. All as one-byte requests.
+    CHECK(w.fake.rangeRequests.size() == 5);
+}
+
+TEST_CASE("resolve --check-pin limits itself to --build") {
+    World w;
+    CHECK(w.run({"--check-pin", "--build", "100"}) == ExitOk);
+    CHECK(w.fake.rangeRequests.size() == 2);
+    CHECK(w.run({"--check-pin", "--build", "150"}) == ExitBuildNotUsable);
+}
+
+TEST_CASE("resolve --check-pin names what is missing") {
+    World w;
+    SECTION("an archive index") {
+        w.drop(key('b'));
+        CHECK(w.run({"--check-pin"}) == ExitBuildNotUsable);
+        CHECK(contains(w.out.str(), key('b')));
+    }
+    SECTION("the exe") {
+        w.drop(kExe);
+        CHECK(w.run({"--check-pin"}) == ExitBuildNotUsable);
+        CHECK(contains(w.out.str(), kExe));
+    }
+    SECTION("a config") {
+        w.drop(w.pin100.cdnKey);
+        CHECK(w.run({"--check-pin"}) == ExitBuildNotUsable);
+        CHECK(contains(w.out.str(), w.pin100.cdnKey));
+    }
+}
+
+TEST_CASE("resolve --check-pin reports unreachable hosts as a network error") {
+    World w;
+    w.fake.downHosts = {"one.test", "two.test"};
+    CHECK(w.run({"--check-pin"}) == ExitNetwork);
+}
+
+TEST_CASE("resolve --check-pin works without the version server") {
+    World w;
+    w.fake.downHosts = {"us.version.battle.net"};
+    CHECK(w.run({"--check-pin"}) == ExitOk);
+}
+
+TEST_CASE("resolve --check-pin --json") {
+    World w;
+    w.drop(key('b'));
+    CHECK(w.run({"--check-pin", "--json", "--build", "200"}) == ExitBuildNotUsable);
+    CHECK(w.out.str() == "{\"product\":\"s2c\",\"pins\":[{\"build\":200,\"ok\":false,\"checked\":5,"
+                         "\"missing\":[\"archive index " +
+                             key('b') + "\"],\"unreachable\":[]}]}\n");
+}

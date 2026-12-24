@@ -1,0 +1,4 @@
+[submodule "external/WhiteoutLib"]
+	path = external/WhiteoutLib
+	url = https://github.com/sc2-arcade-watcher/WhiteoutLib.git
+	branch = s2-casckit-integration

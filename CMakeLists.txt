@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: BSD-3-Clause
+cmake_minimum_required(VERSION 3.25)
+project(s2-casckit VERSION 0.1.0 LANGUAGES CXX C)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(CASCKIT_BUILD_TESTS "Build the unit tests (downloads Catch2)" ON)
+option(CASCKIT_WARNINGS_AS_ERRORS "Treat compiler warnings in casckit's own code as errors" OFF)
+
+# --- WhiteoutLib ------------------------------------------------------------
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/WhiteoutLib/CMakeLists.txt")
+    message(FATAL_ERROR "external/WhiteoutLib is empty. Run: git submodule update --init --recursive")
+endif()
+
+# option() keeps these: https://cmake.org/cmake/help/latest/policy/CMP0077.html
+set(WHITEOUT_ENABLE_CASC ON)
+set(WHITEOUT_ENABLE_TEXTURES OFF)
+set(WHITEOUT_ENABLE_MODELS OFF)
+set(WHITEOUT_WEM_CONVERT OFF)
+set(WHITEOUT_WEM_EDIT OFF)
+set(WHITEOUT_BUILD_TESTS OFF)
+set(WHITEOUT_BUILD_EXAMPLES OFF)
+set(WHITEOUT_INSTALL OFF)
+# Only the modules casckit links are compiled.
+add_subdirectory(external/WhiteoutLib EXCLUDE_FROM_ALL)
+
+# --- Pinned builds ----------------------------------------------------------
+include(cmake/EmbedPins.cmake)
+casckit_embed_pins("${CMAKE_CURRENT_SOURCE_DIR}/pins/s2c.json"
+                   "${CMAKE_CURRENT_BINARY_DIR}/generated/pins_data.inc")
+
+# --- casckit ----------------------------------------------------------------
+find_package(Threads REQUIRED)
+
+add_library(casckit_core STATIC
+    src/http.cpp
+    src/md5.cpp
+    src/ngdp_text.cpp
+    src/pins.cpp
+    src/resolve.cpp
+)
+target_include_directories(casckit_core
+    PUBLIC src
+    PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_link_libraries(casckit_core PUBLIC whiteout_core Threads::Threads)
+
+add_executable(casckit src/main.cpp)
+target_link_libraries(casckit PRIVATE casckit_core)
+target_compile_definitions(casckit PRIVATE CASCKIT_VERSION="${PROJECT_VERSION}")
+
+function(casckit_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /utf-8)
+        if(CASCKIT_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE /WX)
+        endif()
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
+        if(CASCKIT_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE -Werror)
+        endif()
+    endif()
+endfunction()
+casckit_warnings(casckit_core)
+casckit_warnings(casckit)
+
+if(CASCKIT_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

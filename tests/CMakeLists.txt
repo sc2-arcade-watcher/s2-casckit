@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# https://github.com/catchorg/Catch2/blob/devel/docs/cmake-integration.md
+include(FetchContent)
+FetchContent_Declare(
+    Catch2
+    GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+    GIT_TAG        v3.7.1
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(Catch2)
+list(APPEND CMAKE_MODULE_PATH "${catch2_SOURCE_DIR}/extras")
+include(Catch)
+
+add_executable(casckit_tests
+    http_test.cpp
+    md5_test.cpp
+    ngdp_text_test.cpp
+    pins_test.cpp
+    resolve_test.cpp
+)
+target_link_libraries(casckit_tests PRIVATE casckit_core Catch2::Catch2WithMain)
+casckit_warnings(casckit_tests)
+catch_discover_tests(casckit_tests)

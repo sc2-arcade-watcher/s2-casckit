@@ -1,0 +1,469 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "resolve.h"
+
+#include <algorithm>
+#include <charconv>
+#include <ostream>
+#include <system_error>
+#include <utility>
+
+#include "md5.h"
+#include "ngdp_text.h"
+
+namespace casckit {
+namespace {
+
+constexpr std::string_view kHelp =
+    R"(usage: casckit resolve [options]
+
+Print the build to install: the live one if the version server answers and its
+configs match their keys, otherwise the newest build pinned in this program.
+
+  --build <n>             this build; it must be live or pinned
+  --cdn-region <r>        content servers to use: us, eu, kr, tw, cn (default: us)
+  --version-region <r>    row of the version list to read (default: cn)
+  --product <p>           product code (default: s2c)
+  --check-pin             check that every file the pinned builds need is still
+                          offered, instead of resolving
+  --json                  print JSON
+  --help                  print this text
+
+exit codes: 0 ok, 2 usage, 3 server not reachable, 4 build not usable
+)";
+
+ExitCode exitCode(FetchFailure failure) {
+    return failure == FetchFailure::Network ? ExitNetwork : ExitBuildNotUsable;
+}
+
+ResolveError toError(const std::string& what, const FetchError& error) {
+    return {exitCode(error.failure), what + ": " + error.detail};
+}
+
+std::optional<std::uint32_t> parseBuild(std::string_view text) {
+    std::uint32_t build = 0;
+    const char* const end = text.data() + text.size();
+    const auto [stop, error] = std::from_chars(text.data(), end, build);
+    if (error != std::errc{} || stop != end)
+        return std::nullopt;
+    return build;
+}
+
+/// Products and regions become part of a URL.
+bool isName(std::string_view text) {
+    return !text.empty() && text.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") ==
+                                std::string_view::npos;
+}
+
+std::expected<VersionTable, ResolveError> fetchTable(HttpClient& http, const std::string& product,
+                                                     const std::string& name) {
+    // The same tables are served under every region's host name.
+    const std::string url = "https://us.version.battle.net/v2/products/" + product + "/" + name;
+    const auto body = http.get({url});
+    if (!body)
+        return std::unexpected(toError("version server", body.error()));
+    auto table = VersionTable::parse({reinterpret_cast<const char*>(body->data()), body->size()});
+    if (!table)
+        return std::unexpected(
+            ResolveError{ExitNetwork, "version server: " + url + ": " + table.error()});
+    return std::move(*table);
+}
+
+struct BuildKeys {
+    std::uint32_t build = 0;
+    std::string version;
+    std::string buildConfig;
+    std::string cdnConfig;
+};
+
+std::expected<BuildKeys, ResolveError> fetchLive(HttpClient& http, const ResolveOptions& options) {
+    const auto table = fetchTable(http, options.product, "versions");
+    if (!table)
+        return std::unexpected(table.error());
+    const auto fail = [](std::string message) {
+        return std::unexpected(ResolveError{ExitBuildNotUsable, "version server: " + message});
+    };
+    const auto row = table->findRow("Region", options.versionRegion);
+    if (!row)
+        return fail("no " + options.product + " build listed for region " + options.versionRegion);
+    const auto cell = [&](std::string_view column) {
+        return std::string(table->cell(*row, column).value_or(""));
+    };
+
+    BuildKeys keys;
+    keys.buildConfig = cell("BuildConfig");
+    keys.cdnConfig = cell("CDNConfig");
+    keys.version = cell("VersionsName");
+    if (!isHexKey(keys.buildConfig))
+        return fail("BuildConfig is not a key: '" + keys.buildConfig + "'");
+    if (!isHexKey(keys.cdnConfig))
+        return fail("CDNConfig is not a key: '" + keys.cdnConfig + "'");
+    const auto build = parseBuild(cell("BuildId"));
+    if (!build)
+        return fail("BuildId is not a number: '" + cell("BuildId") + "'");
+    keys.build = *build;
+    return keys;
+}
+
+/// The https servers of a `cdns` row. `Hosts` lists plain-http names, some of which have another
+/// name for https, so it is only used when `Servers` has no https entry.
+std::vector<std::string> httpsServers(const VersionTable& table, std::size_t row) {
+    std::vector<std::string> servers;
+    for (std::string_view server : splitWords(table.cell(row, "Servers").value_or(""))) {
+        if (!server.starts_with("https://"))
+            continue;
+        server = server.substr(0, server.find('?'));
+        while (server.ends_with('/'))
+            server.remove_suffix(1);
+        servers.emplace_back(server);
+    }
+    if (servers.empty())
+        for (const std::string_view host : splitWords(table.cell(row, "Hosts").value_or("")))
+            servers.push_back("https://" + std::string(host));
+    return servers;
+}
+
+std::expected<Cdn, ResolveError> findCdn(HttpClient& http, const ResolveOptions& options,
+                                         const PinList* pins) {
+    const Cdn* const pinned = pins ? pins->findCdn(options.cdnRegion) : nullptr;
+    const auto table = fetchTable(http, options.product, "cdns");
+    if (table) {
+        if (const auto row = table->findRow("Name", options.cdnRegion)) {
+            Cdn cdn{std::string(table->cell(*row, "Path").value_or("")),
+                    httpsServers(*table, *row)};
+            if (!cdn.path.empty() && !cdn.servers.empty())
+                return cdn;
+        }
+    }
+    if (pinned)
+        return *pinned;
+    if (!table)
+        return std::unexpected(table.error());
+    return std::unexpected(
+        ResolveError{ExitUsage, "no content servers listed for region " + options.cdnRegion});
+}
+
+std::expected<ConfigText, FetchError> fetchConfig(HttpClient& http, const Cdn& cdn,
+                                                  const std::string& key) {
+    const auto body = http.get(cdnUrls(cdn, "config", key),
+                               [&](const Body& bytes) { return md5Hex(bytes) == key; });
+    if (!body)
+        return std::unexpected(body.error());
+    return ConfigText::parse({reinterpret_cast<const char*>(body->data()), body->size()});
+}
+
+/// The archive keys of a CDN config, or an empty list if it has none or a malformed one.
+std::vector<std::string> archiveKeys(const ConfigText& cdnConfig) {
+    std::vector<std::string> keys;
+    for (const std::string_view key : cdnConfig.words("archives")) {
+        if (!isHexKey(key))
+            return {};
+        keys.emplace_back(key);
+    }
+    return keys;
+}
+
+/// Download and check both configs. Returns the number of archives.
+std::expected<std::size_t, ResolveError> checkConfigs(HttpClient& http, const Cdn& cdn,
+                                                      const std::string& buildKey,
+                                                      const std::string& cdnKey) {
+    const auto build = fetchConfig(http, cdn, buildKey);
+    if (!build)
+        return std::unexpected(toError("build config " + buildKey, build.error()));
+    for (const std::string_view field : {"root", "encoding", "install"}) {
+        const auto keys = build->words(field);
+        if (keys.empty() || !std::ranges::all_of(keys, isHexKey))
+            return std::unexpected(ResolveError{ExitBuildNotUsable, "build config " + buildKey +
+                                                                        " has no usable '" +
+                                                                        std::string(field) + "'"});
+    }
+    const auto config = fetchConfig(http, cdn, cdnKey);
+    if (!config)
+        return std::unexpected(toError("CDN config " + cdnKey, config.error()));
+    const std::size_t archives = archiveKeys(*config).size();
+    if (archives == 0)
+        return std::unexpected(
+            ResolveError{ExitBuildNotUsable, "CDN config " + cdnKey + " has no usable 'archives'"});
+    return archives;
+}
+
+const PinList* findPins(const std::vector<PinList>& pins, const std::string& product) {
+    const auto it = std::ranges::find(pins, product, &PinList::product);
+    return it == pins.end() ? nullptr : &*it;
+}
+
+// --- --check-pin -----------------------------------------------------------
+
+struct PinReport {
+    std::uint32_t build = 0;
+    std::size_t checked = 0;
+    std::vector<std::string> missing; ///< Or damaged.
+    std::vector<std::string> unreachable;
+
+    bool ok() const {
+        return missing.empty() && unreachable.empty();
+    }
+    void add(const std::string& what, const FetchError* error) {
+        ++checked;
+        if (!error)
+            return;
+        if (error->failure == FetchFailure::Network)
+            unreachable.push_back(what);
+        else
+            missing.push_back(error->failure == FetchFailure::Damaged ? what + " (damaged)" : what);
+    }
+};
+
+PinReport checkPin(HttpClient& http, const Cdn& cdn, const Pin& pin) {
+    PinReport report;
+    report.build = pin.build;
+    const auto build = fetchConfig(http, cdn, pin.buildConfig);
+    report.add("build config " + pin.buildConfig, build ? nullptr : &build.error());
+    const auto config = fetchConfig(http, cdn, pin.cdnConfig);
+    report.add("CDN config " + pin.cdnConfig, config ? nullptr : &config.error());
+
+    std::vector<std::string> names{"executable " + pin.exeEKey};
+    std::vector<std::vector<std::string>> files{cdnUrls(cdn, "data", pin.exeEKey)};
+    if (config)
+        for (const std::string& archive : archiveKeys(*config)) {
+            names.push_back("archive index " + archive);
+            files.push_back(cdnUrls(cdn, "data", archive, ".index"));
+        }
+    const auto results = http.probeAll(files);
+    for (std::size_t i = 0; i < results.size(); ++i)
+        report.add(names[i], results[i] ? nullptr : &results[i].error());
+    return report;
+}
+
+// --- Output ----------------------------------------------------------------
+
+std::string jsonString(std::string_view text) {
+    std::string json = "\"";
+    for (const char c : text) {
+        if (c == '"' || c == '\\') {
+            json += '\\';
+            json += c;
+        } else if (static_cast<unsigned char>(c) < 0x20) {
+            json += "\\u00";
+            json += "0123456789abcdef"[c >> 4];
+            json += "0123456789abcdef"[c & 15];
+        } else {
+            json += c;
+        }
+    }
+    return json + '"';
+}
+
+std::string jsonList(const std::vector<std::string>& list) {
+    std::string json = "[";
+    for (const std::string& text : list) {
+        if (json.size() > 1)
+            json += ',';
+        json += jsonString(text);
+    }
+    return json + ']';
+}
+
+void printBuild(const ResolvedBuild& r, bool json, std::ostream& out, std::ostream& err) {
+    if (json) {
+        out << "{\"product\":" << jsonString(r.product)
+            << ",\"source\":" << (r.live ? "\"live\"" : "\"pin\"")
+            << ",\"reason\":" << (r.reason.empty() ? "null" : jsonString(r.reason))
+            << ",\"build\":" << r.build << ",\"version\":" << jsonString(r.version)
+            << ",\"build_config\":" << jsonString(r.buildConfig)
+            << ",\"cdn_config\":" << jsonString(r.cdnConfig)
+            << ",\"cdn\":{\"path\":" << jsonString(r.cdn.path)
+            << ",\"servers\":" << jsonList(r.cdn.servers) << "},\"archives\":" << r.archives
+            << "}\n";
+        return;
+    }
+    if (!r.reason.empty())
+        err << "casckit: using a pinned build: " << r.reason << "\n";
+    out << "build         " << r.version << (r.live ? " (live)" : " (pinned)") << "\n"
+        << "build config  " << r.buildConfig << "\n"
+        << "CDN config    " << r.cdnConfig << " (" << r.archives << " archives)\n";
+    for (const std::string& server : r.cdn.servers)
+        out << "server        " << server << "/" << r.cdn.path << "\n";
+}
+
+void printReports(const std::string& product, const std::vector<PinReport>& reports, bool json,
+                  std::ostream& out) {
+    if (json) {
+        out << "{\"product\":" << jsonString(product) << ",\"pins\":[";
+        for (std::size_t i = 0; i < reports.size(); ++i) {
+            const PinReport& r = reports[i];
+            out << (i > 0 ? "," : "") << "{\"build\":" << r.build
+                << ",\"ok\":" << (r.ok() ? "true" : "false") << ",\"checked\":" << r.checked
+                << ",\"missing\":" << jsonList(r.missing)
+                << ",\"unreachable\":" << jsonList(r.unreachable) << "}";
+        }
+        out << "]}\n";
+        return;
+    }
+    for (const PinReport& r : reports) {
+        out << "build " << r.build << ": " << r.checked << " files checked, " << r.missing.size()
+            << " missing, " << r.unreachable.size() << " not reachable\n";
+        for (const std::string& what : r.missing)
+            out << "  missing: " << what << "\n";
+        for (const std::string& what : r.unreachable)
+            out << "  not reachable: " << what << "\n";
+    }
+}
+
+int runCheckPin(HttpClient& http, const ResolveOptions& options, const PinList* pins,
+                std::ostream& out, std::ostream& err) {
+    std::vector<const Pin*> wanted;
+    if (pins)
+        for (const Pin& pin : pins->builds)
+            if (!options.build || *options.build == pin.build)
+                wanted.push_back(&pin);
+    if (wanted.empty()) {
+        err << "casckit: no pinned " << options.product << " build"
+            << (options.build ? " " + std::to_string(*options.build) : "") << "\n";
+        return ExitBuildNotUsable;
+    }
+    const auto cdn = findCdn(http, options, pins);
+    if (!cdn) {
+        err << "casckit: " << cdn.error().message << "\n";
+        return cdn.error().code;
+    }
+    std::vector<PinReport> reports;
+    for (const Pin* pin : wanted)
+        reports.push_back(checkPin(http, *cdn, *pin));
+    printReports(options.product, reports, options.json, out);
+
+    // A file known to be gone outweighs one that could not be asked for.
+    if (std::ranges::any_of(reports, [](const PinReport& r) { return !r.missing.empty(); }))
+        return ExitBuildNotUsable;
+    return std::ranges::all_of(reports, &PinReport::ok) ? ExitOk : ExitNetwork;
+}
+
+} // namespace
+
+std::expected<ResolveOptions, std::string> parseResolveArgs(
+    const std::vector<std::string_view>& args) {
+    ResolveOptions options;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string name(args[i]);
+        if (name == "--json") {
+            options.json = true;
+        } else if (name == "--check-pin") {
+            options.checkPin = true;
+        } else if (name == "--help" || name == "-h") {
+            options.help = true;
+        } else if (name == "--build" || name == "--product" || name == "--version-region" ||
+                   name == "--cdn-region") {
+            if (++i == args.size())
+                return std::unexpected(name + " needs a value");
+            const std::string value(args[i]);
+            if (name == "--build") {
+                options.build = parseBuild(value);
+                if (!options.build)
+                    return std::unexpected("--build needs a build number, not '" + value + "'");
+                continue;
+            }
+            if (!isName(value))
+                return std::unexpected("unusable value for " + name + ": '" + value + "'");
+            (name == "--product"          ? options.product
+             : name == "--version-region" ? options.versionRegion
+                                          : options.cdnRegion) = value;
+        } else {
+            return std::unexpected("unknown argument '" + name + "'");
+        }
+    }
+    return options;
+}
+
+std::vector<std::string> cdnUrls(const Cdn& cdn, std::string_view kind, std::string_view key,
+                                 std::string_view suffix) {
+    std::string tail = "/" + cdn.path + "/";
+    tail.append(kind).append("/").append(key.substr(0, 2)).append("/").append(key.substr(2, 2));
+    tail.append("/").append(key).append(suffix);
+    std::vector<std::string> urls;
+    for (const std::string& server : cdn.servers)
+        urls.push_back(server + tail);
+    return urls;
+}
+
+std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
+                                                        const ResolveOptions& options,
+                                                        const std::vector<PinList>& lists) {
+    const PinList* const pins = findPins(lists, options.product);
+    const auto live = fetchLive(http, options);
+    const auto cdn = findCdn(http, options, pins);
+    if (!cdn)
+        return std::unexpected(cdn.error());
+
+    ResolvedBuild result;
+    result.product = options.product;
+    result.cdn = *cdn;
+    const auto use = [&](const BuildKeys& keys) -> std::expected<ResolvedBuild, ResolveError> {
+        const auto archives = checkConfigs(http, *cdn, keys.buildConfig, keys.cdnConfig);
+        if (!archives)
+            return std::unexpected(archives.error());
+        result.build = keys.build;
+        result.version = keys.version;
+        result.buildConfig = keys.buildConfig;
+        result.cdnConfig = keys.cdnConfig;
+        result.archives = *archives;
+        return result;
+    };
+
+    ResolveError why;
+    if (!live) {
+        why = live.error();
+    } else if (options.build && *options.build != live->build) {
+        why = {ExitBuildNotUsable, "the live build is " + std::to_string(live->build)};
+    } else {
+        result.live = true;
+        const auto resolved = use(*live);
+        if (resolved)
+            return resolved;
+        why = resolved.error();
+        result.live = false;
+    }
+
+    const Pin* pin = nullptr;
+    if (pins && options.build)
+        pin = pins->find(*options.build);
+    else if (pins && !pins->builds.empty())
+        pin = &pins->builds.front();
+    if (!pin) {
+        const std::string wanted =
+            options.build ? "build " + std::to_string(*options.build) : options.product;
+        return std::unexpected(
+            ResolveError{why.code, why.message + "; " + wanted + " is not pinned"});
+    }
+
+    result.reason = why.message;
+    const auto resolved = use({pin->build, pin->version, pin->buildConfig, pin->cdnConfig});
+    if (!resolved)
+        return std::unexpected(ResolveError{
+            resolved.error().code, why.message + "; pinned build " + std::to_string(pin->build) +
+                                       ": " + resolved.error().message});
+    return resolved;
+}
+
+int runResolve(const std::vector<std::string_view>& args, HttpClient& http,
+               const std::vector<PinList>& pins, std::ostream& out, std::ostream& err) {
+    const auto options = parseResolveArgs(args);
+    if (!options) {
+        err << "casckit: " << options.error() << "\nTry 'casckit resolve --help'.\n";
+        return ExitUsage;
+    }
+    if (options->help) {
+        out << kHelp;
+        return ExitOk;
+    }
+    if (options->checkPin)
+        return runCheckPin(http, *options, findPins(pins, options->product), out, err);
+
+    const auto resolved = resolveBuild(http, *options, pins);
+    if (!resolved) {
+        err << "casckit: " << resolved.error().message << "\n";
+        return resolved.error().code;
+    }
+    printBuild(*resolved, options->json, out, err);
+    return ExitOk;
+}
+
+} // namespace casckit

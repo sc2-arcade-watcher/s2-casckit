@@ -1,0 +1,26 @@
+{
+  "product": "s2c",
+  "builds": [
+    {
+      "build": 98370,
+      "version": "5.0.17.98370",
+      "build_config": "bb10ee62e9cf3678dfa74233d5657757",
+      "cdn_config": "de36748846d0782e2463277e452e8e1b",
+      "exe_ekey": "87a7bd5bcf3a1091c25d57285a72fec7"
+    },
+    {
+      "build": 98311,
+      "version": "5.0.17.98311",
+      "build_config": "b3fddb0b5d38ebaeb49cd98363f365f1",
+      "cdn_config": "9542a290bb05c4c804b4305e5193f719",
+      "exe_ekey": "c411e391d3893af237a277a068c984cf"
+    }
+  ],
+  "cdns": [
+    { "region": "us", "path": "tpr/sc2", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"] },
+    { "region": "eu", "path": "tpr/sc2", "servers": ["https://eu.cdn.blizzard.com", "https://level3.ssl.blizzard.com"] },
+    { "region": "cn", "path": "tpr/sc2", "servers": ["https://blzdist-s2.necdn.leihuo.netease.com"] },
+    { "region": "kr", "path": "tpr/sc2", "servers": ["https://blizzard.gcdn.cloudn.co.kr", "https://kr.cdn.blizzard.com", "https://level3.ssl.blizzard.com"] },
+    { "region": "tw", "path": "tpr/sc2", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"] }
+  ]
+}

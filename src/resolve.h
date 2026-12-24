@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// `casckit resolve`: which build to install, and where its files are.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <iosfwd>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "http.h"
+#include "pins.h"
+
+namespace casckit {
+
+enum ExitCode : int {
+    ExitOk = 0,
+    ExitUsage = 2,
+    ExitNetwork = 3,        ///< A server could not be reached.
+    ExitBuildNotUsable = 4, ///< The servers answered, but a needed file is missing or damaged.
+};
+
+struct ResolveOptions {
+    std::string product = "s2c";
+    std::string versionRegion = "cn"; ///< Row of `versions`. s2c is only listed for cn.
+    std::string cdnRegion = "us";     ///< Row of `cdns`. All regions serve the same files.
+    std::optional<std::uint32_t> build;
+    bool json = false;
+    bool checkPin = false;
+    bool help = false;
+};
+
+/// Parse what follows `casckit resolve`. The error is a message for the user.
+std::expected<ResolveOptions, std::string> parseResolveArgs(
+    const std::vector<std::string_view>& args);
+
+struct ResolvedBuild {
+    std::string product;
+    bool live = false;
+    std::string reason; ///< Why a pin was used; empty for the live build.
+    std::uint32_t build = 0;
+    std::string version;
+    std::string buildConfig;
+    std::string cdnConfig;
+    Cdn cdn;
+    std::size_t archives = 0;
+};
+
+struct ResolveError {
+    ExitCode code = ExitNetwork;
+    std::string message;
+};
+
+/// The live build if the version server answers and both its configs match their keys, otherwise
+/// the newest pin (or the pin of @p options.build), whose configs must match too.
+std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
+                                                        const ResolveOptions& options,
+                                                        const std::vector<PinList>& pins);
+
+/// Run the command and return its exit code.
+int runResolve(const std::vector<std::string_view>& args, HttpClient& http,
+               const std::vector<PinList>& pins, std::ostream& out, std::ostream& err);
+
+/// `<server>/<path>/<kind>/ab/cd/<key><suffix>` for every server.
+std::vector<std::string> cdnUrls(const Cdn& cdn, std::string_view kind, std::string_view key,
+                                 std::string_view suffix = "");
+
+} // namespace casckit
