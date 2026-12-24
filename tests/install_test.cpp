@@ -195,6 +195,9 @@ TEST_CASE("parseInstallArgs") {
                                    {"--dry-run", "--build", "x"},
                                    {"--dry-run", "--json"},
                                    {"--dry-run", "--no-verify"},
+                                   {"--dry-run", "--servers", "offline"},
+                                   {"a", "--servers"},
+                                   {"a", "--servers", "eu"},
                                    {"a", "--client-files-only", "--no-verify"},
                                    {"--dry-run", ""}};
     for (std::size_t i = 0; i < bad.size(); ++i) {
@@ -322,7 +325,7 @@ TEST_CASE("install writes a whole store") {
     CHECK(textOf(readFile(target / kExePath)) == "the program");
     const std::string info = textOf(readFile(target / ".build.info"));
     CHECK(contains(info, "|" + w.pins[0].builds[0].buildConfig + "|"));
-    CHECK(contains(info, "|http://127.0.0.1:9/|"));
+    CHECK(contains(info, "|0.0.0.0|http://0.0.0.0:9/|"));
     CHECK(contains(info, "|5.0.0.300|"));
 
     std::size_t blobs = 0;
@@ -351,6 +354,30 @@ TEST_CASE("install without the check at the end") {
     REQUIRE(w.run({folder.path.string(), "--no-verify"}) == ExitOk);
     CHECK_FALSE(contains(w.out.str(), "result"));
     CHECK(fs::exists(folder.path / ".build.info"));
+}
+
+TEST_CASE("install --servers blizzard names the region's servers for the client") {
+    World w(kEnough);
+    const TempFolder folder;
+    const std::string target = folder.path.string();
+    const Args args{target, "--servers", "blizzard", "--no-verify"};
+    SECTION("as the version server lists them") {
+        w.fake.answers["https://us.version.battle.net/v2/products/s2c/cdns"] = {FakeHttp::ok(
+            "Name!STRING:0|Path!STRING:0|Hosts!STRING:0|Servers!STRING:0\n"
+            "us|tpr/x|one.test two.test|http://one.test/?maxhosts=4 http://two.test/?maxhosts=4 "
+            "https://one.test/?maxhosts=4&fallback=1\n")};
+        const int code = w.run(args);
+        INFO(w.out.str() << w.err.str());
+        REQUIRE(code == ExitOk);
+        CHECK(contains(textOf(readFile(folder.path / ".build.info")),
+                       "|tpr/x|one.test two.test|http://one.test/?maxhosts=4 "
+                       "http://two.test/?maxhosts=4|Windows"));
+    }
+    SECTION("but not without that list") {
+        CHECK(w.run(args) == ExitNetwork);
+        CHECK(contains(w.err.str(), "--servers blizzard"));
+        CHECK(fs::is_empty(folder.path));
+    }
 }
 
 TEST_CASE("install goes on where it stopped") {

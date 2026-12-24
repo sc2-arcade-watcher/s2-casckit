@@ -14,6 +14,10 @@ namespace casckit {
 struct Cdn {
     std::string path;
     std::vector<std::string> servers; ///< `https://host`, no trailing slash.
+    /// The same servers as the client wants them in .build.info: host names, and `http://` URLs with
+    /// their options. Empty if the version server did not say.
+    std::string clientHosts = {};
+    std::string clientServers = {};
 };
 
 struct Pin {

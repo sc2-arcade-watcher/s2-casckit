@@ -65,8 +65,9 @@ If it is interrupted, run it again with the same folder. It goes on with the sam
 `casckit-install.txt`, and downloads only what is missing. A finished install is never changed.
 
 - Every download is checked against its key, and all game data is read again at the end (`--no-verify` leaves that out).
-- `.build.info` names no download server, so the client does not fetch game data by itself. What is not installed, such as
-  other languages, is missing in the game.
+- The client is given no server to download from, so what is not installed, such as other languages, is missing in the game.
+  With `--servers blizzard` it can fetch missing files itself, but it then contacts Blizzard at every start, and can hang
+  there if a firewall drops the connection. Logging in has not been tested without it.
 - Other program files, such as `Support` with the built-in browser, are left out: the 64-bit client starts offline without
   them, but what else needs them has not been tested.
 - Connections slower than about 4.5 Mbit/s may fail: a request is ended after 60 seconds, and four of 8 MiB run at the same

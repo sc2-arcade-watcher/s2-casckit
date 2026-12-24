@@ -28,6 +28,7 @@ struct InstallOptions {
     bool dryRun = false;
     bool clientFilesOnly = false;
     bool verify = true; ///< Check the whole store at the end.
+    bool blizzardServers = false; ///< Let the client download by itself.
     bool help = false;
 };
 

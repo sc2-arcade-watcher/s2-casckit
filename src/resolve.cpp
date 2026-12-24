@@ -120,6 +120,11 @@ std::expected<Cdn, ResolveError> findCdn(HttpClient& http, const ResolveOptions&
         if (const auto row = table->findRow("Name", options.cdnRegion)) {
             Cdn cdn{std::string(table->cell(*row, "Path").value_or("")),
                     httpsServers(*table, *row)};
+            cdn.clientHosts = table->cell(*row, "Hosts").value_or("");
+            for (const std::string_view server :
+                 splitWords(table->cell(*row, "Servers").value_or("")))
+                if (server.starts_with("http://"))
+                    cdn.clientServers.append(cdn.clientServers.empty() ? "" : " ").append(server);
             if (!cdn.path.empty() && !cdn.servers.empty())
                 return cdn;
         }

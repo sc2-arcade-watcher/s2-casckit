@@ -41,6 +41,8 @@ with the same build and languages, and downloads only what is missing.
                           The folder must be new, empty, or from an earlier run
                           with this option; the game data cannot be added later
   --no-verify             do not read all game data again at the end
+  --servers <s>           where the client itself may download missing game data:
+                          offline (nowhere, the default) or blizzard
   --text-locale <l>       language of texts, such as enUS (default: enUS)
   --asset-locale <l>      language of voices (default: enUS)
   --build <n>             this build; it must be live or pinned
@@ -328,8 +330,11 @@ std::expected<void, ResolveError> fillStore(HttpClient& http, const BuildFiles& 
         for (const RawFile& index : *list)
             if (!writer.addArchiveIndex(index.key, index.bytes))
                 return std::unexpected(failed("index " + index.key));
-    // The client only needs its own files, so it is given no server to download from.
-    if (!writer.finish(bytesOf(buildInfoText(marker, build.cdn.path, offlineServers()))))
+    const BuildInfoServers servers =
+        options.blizzardServers
+            ? BuildInfoServers{build.cdn.clientHosts, build.cdn.clientServers}
+            : offlineServers();
+    if (!writer.finish(bytesOf(buildInfoText(marker, build.cdn.path, servers))))
         return std::unexpected(failed("the store's index"));
     return {};
 }
@@ -350,6 +355,11 @@ std::expected<void, ResolveError> installAll(HttpClient& http, const InstallOpti
                  : resolveBuild(http, options.build, pins);
     if (!build)
         return std::unexpected(build.error());
+    if (options.blizzardServers &&
+        (build->cdn.clientHosts.empty() || build->cdn.clientServers.empty()))
+        return std::unexpected(
+            ResolveError{ExitNetwork, "the version server does not say which servers the client "
+                                      "can use; try later, or leave out '--servers blizzard'"});
     if (!build->reason.empty())
         err << "casckit: using a pinned build: " << build->reason << "\n";
     out << "build         " << build->version
@@ -443,6 +453,7 @@ std::expected<InstallOptions, std::string> parseInstallArgs(
     const std::vector<std::string_view>& args) {
     InstallOptions options;
     std::vector<std::string_view> forResolve;
+    bool serversGiven = false;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string name(args[i]);
         if (name == "--dry-run") {
@@ -466,6 +477,14 @@ std::expected<InstallOptions, std::string> parseInstallArgs(
             const bool text = name == "--text-locale";
             (text ? options.locales.text : options.locales.assets) = args[i];
             (text ? options.textLocaleGiven : options.assetLocaleGiven) = true;
+        } else if (name == "--servers") {
+            if (++i == args.size())
+                return std::unexpected(name + " needs a value");
+            if (args[i] != "offline" && args[i] != "blizzard")
+                return std::unexpected("--servers is offline or blizzard, not '" +
+                                       std::string(args[i]) + "'");
+            options.blizzardServers = args[i] == "blizzard";
+            serversGiven = true;
         } else if (name == "--build" || name == "--cdn-region") {
             forResolve.push_back(args[i]);
             if (i + 1 < args.size())
@@ -488,6 +507,8 @@ std::expected<InstallOptions, std::string> parseInstallArgs(
         return std::unexpected("--dry-run and --client-files-only exclude each other");
     if (!options.verify && (options.dryRun || options.clientFilesOnly))
         return std::unexpected("--no-verify is only for a full install");
+    if (serversGiven && (options.dryRun || options.clientFilesOnly))
+        return std::unexpected("--servers is only for a full install");
     if (!options.dryRun && options.folder.empty())
         return std::unexpected("which folder?");
     return options;

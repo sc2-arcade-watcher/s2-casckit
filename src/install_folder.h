@@ -64,9 +64,10 @@ struct BuildInfoServers {
     std::string servers;
 };
 
-/// Servers that answer nothing: a port on this computer that nothing listens on.
+/// An address that nothing answers. The client gives up on this one at once; with 127.0.0.1 it was
+/// measured to try for 40 seconds more at every start.
 inline BuildInfoServers offlineServers() {
-    return {"127.0.0.1", "http://127.0.0.1:9/"};
+    return {"0.0.0.0", "http://0.0.0.0:9/"};
 }
 
 /// The content of .build.info for @p build. The arguments are not checked: @p cdnPath and
