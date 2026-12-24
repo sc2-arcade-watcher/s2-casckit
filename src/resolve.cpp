@@ -9,6 +9,7 @@
 
 #include "md5.h"
 #include "ngdp_text.h"
+#include "output.h"
 
 namespace casckit {
 namespace {
@@ -237,23 +238,6 @@ PinReport checkPin(HttpClient& http, const Cdn& cdn, const Pin& pin) {
 }
 
 // --- Output ----------------------------------------------------------------
-
-std::string jsonString(std::string_view text) {
-    std::string json = "\"";
-    for (const char c : text) {
-        if (c == '"' || c == '\\') {
-            json += '\\';
-            json += c;
-        } else if (static_cast<unsigned char>(c) < 0x20) {
-            json += "\\u00";
-            json += "0123456789abcdef"[c >> 4];
-            json += "0123456789abcdef"[c & 15];
-        } else {
-            json += c;
-        }
-    }
-    return json + '"';
-}
 
 std::string jsonList(const std::vector<std::string>& list) {
     std::string json = "[";

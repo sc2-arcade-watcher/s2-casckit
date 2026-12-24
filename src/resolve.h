@@ -24,6 +24,8 @@ enum ExitCode : int {
     ExitNetwork = 3,        ///< A server could not be reached.
     ExitBuildNotUsable = 4, ///< The servers answered, but a needed file is missing or damaged.
     ExitFolder = 5,         ///< The install folder cannot be used.
+    ExitDamaged = 6,        ///< The store is damaged.
+    ExitNotChecked = 7,     ///< The store could not be read in full; no damage was found.
 };
 
 struct ResolveOptions {

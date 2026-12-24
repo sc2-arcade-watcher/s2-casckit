@@ -5,7 +5,6 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
-#include <cstdio>
 #include <functional>
 #include <map>
 #include <optional>
@@ -24,6 +23,7 @@
 #include "client_files.h"
 #include "md5.h"
 #include "ngdp_text.h"
+#include "output.h"
 
 namespace casckit {
 namespace {
@@ -57,12 +57,6 @@ constexpr std::array<std::string_view, 12> kLocales = {"deDE", "enUS", "esES", "
 
 std::unexpected<ResolveError> unusable(std::string message) {
     return std::unexpected(ResolveError{ExitBuildNotUsable, std::move(message)});
-}
-
-std::string megabytes(std::uint64_t bytes) {
-    std::array<char, 32> text{};
-    std::snprintf(text.data(), text.size(), "%.1f MB", static_cast<double>(bytes) / 1e6);
-    return text.data();
 }
 
 // --- Downloading blobs ------------------------------------------------------

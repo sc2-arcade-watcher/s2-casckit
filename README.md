@@ -3,8 +3,8 @@
 An unofficial command-line tool that installs the StarCraft II client as a local CASC store from Blizzard's public content
 delivery network, adds custom mods or replaces shipped files in that store, verifies it, and starts the client.
 
-> **Status: early development.** `casckit resolve` works, `casckit install` in part; the other commands are planned. No
-> release yet.
+> **Status: early development.** `casckit resolve` and `casckit verify` work, `casckit install` in part; the other commands
+> are planned. No release yet.
 > The format rules it relies on are published in
 > [sc2-file-format-docs](https://github.com/sc2-arcade-watcher/sc2-file-format-docs) (`casc-local-store.md`, `ngdp-casc.md`,
 > `encoding-table.md`, `blte.md`, `mndx-root.md`).
@@ -27,7 +27,7 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 | `casckit resolve` | ask the version server for the live build (pinned builds as fallback) | works |
 | `casckit install` | download the executable and the client's offline required file set into a new store | in part |
 | `casckit overlay` | add new mod packages or replace shipped files (new root manifest, ENCODING entries, build config) | planned |
-| `casckit verify` | check a store against the client's format rules | planned |
+| `casckit verify` | check a store against the client's format rules | works |
 | `casckit launch` | start the client the way the Battle.net app does (local launcher handshake; Windows, or inside Wine) | planned |
 
 ### `casckit resolve`
@@ -66,6 +66,23 @@ browser, are left out: the 64-bit client starts offline without them, but what e
 
 Every download is checked against its key. Connections slower than about 4.5 Mbit/s may fail: a request is ended after 60
 seconds, and four of 8 MiB run at the same time.
+
+### `casckit verify`
+
+```
+$ casckit verify "StarCraft II"
+good          2 configs, 152 indexes, 189771 files
+listed        189773 records in 16 .idx files, 0 journal slots
+no checksum   1 patch manifests
+not checked   the program files (Versions, Support64)
+damaged-blob: SC2Data/data/data.023: ef4f0878fecf26fd93 at 173619300: chunk 1 does not match its MD5
+result        damaged, 1 problem
+```
+
+Reads all game data in an install folder and checks that every file its index lists is there and matches its checksum, and
+that all is laid out the way the client needs it. A file that the index does not list is not noticed as missing, and the
+program files are not checked. Nothing is changed, but do not run it while the game is running.
+`--json` prints JSON; the exit code is 0 for a good store, 6 for a damaged one and 7 if something could not be read.
 
 ## Build
 

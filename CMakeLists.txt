@@ -42,9 +42,11 @@ add_library(casckit_core STATIC
     src/install.cpp
     src/md5.cpp
     src/ngdp_text.cpp
+    src/output.cpp
     src/pins.cpp
     src/required_set.cpp
     src/resolve.cpp
+    src/verify.cpp
 )
 target_include_directories(casckit_core
     PUBLIC src

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
+#include <cstdio>
 #include <iostream>
 #include <string_view>
 #include <vector>
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <whiteout/utils/simple_http_handler.h>
 
@@ -9,6 +16,7 @@
 #include "install.h"
 #include "pins.h"
 #include "resolve.h"
+#include "verify.h"
 
 namespace {
 
@@ -18,10 +26,21 @@ commands:
   resolve     print the build to install and where its files are
   install     show what an install needs; download the program files
               (the game data is not written yet)
+  verify      check the game data of an install folder
 
 'casckit <command> --help' lists a command's options.
 Unofficial; not affiliated with Blizzard Entertainment.
 )";
+
+/// Whether the error output is a terminal.
+bool errIsTerminal() {
+#ifdef _WIN32
+    // https://learn.microsoft.com/cpp/c-runtime-library/reference/isatty
+    return _isatty(_fileno(stderr)) != 0;
+#else
+    return isatty(STDERR_FILENO) != 0;
+#endif
+}
 
 } // namespace
 
@@ -48,6 +67,9 @@ int main(int argc, char** argv) {
         return run({args.begin() + 1, args.end()}, http, casckit::builtInPins(), std::cout,
                    std::cerr);
     }
+    if (command == "verify")
+        return casckit::runVerify({args.begin() + 1, args.end()}, errIsTerminal(), std::cout,
+                                  std::cerr);
     std::cerr << "casckit: unknown command '" << command << "'\nTry 'casckit --help'.\n";
     return casckit::ExitUsage;
 }
