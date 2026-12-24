@@ -142,10 +142,12 @@ std::expected<Body, FetchError> HttpClient::fetch(std::vector<std::string> urls,
                                                   const Check& check) {
     FetchError missing{FetchFailure::Missing, "no server to ask"};
     FetchError failed;
+    bool isMissing = false; // A host has said so.
     for (int round = 0; round < options_.tries && !urls.empty(); ++round) {
         if (round > 0)
             options_.sleep(options_.backoff * (1 << (round - 1)));
         std::vector<std::string> askAgain;
+        std::size_t refused = 0;
         for (const std::string& url : urls) {
             HttpResponse response = send(url, range);
             const int status = response.statusCode;
@@ -153,9 +155,11 @@ std::expected<Body, FetchError> HttpClient::fetch(std::vector<std::string> urls,
                 failed = {FetchFailure::Network, url + ": " + response.error};
             } else if (status == 404 || status == 410) {
                 missing.detail = url + ": HTTP " + std::to_string(status);
+                isMissing = true;
                 continue;
             } else if (status != 200 && status != 206) {
                 failed = {FetchFailure::Network, url + ": HTTP " + std::to_string(status)};
+                refused += status == 403;
             } else if (check && !check(response.body)) {
                 // Possibly a transfer that was cut short, so worth another try.
                 failed = {FetchFailure::Damaged, url + ": content does not match its key"};
@@ -164,6 +168,10 @@ std::expected<Body, FetchError> HttpClient::fetch(std::vector<std::string> urls,
             }
             askAgain.push_back(url);
         }
+        // One of Blizzard's hosts answers 403 for a file that does not exist. On its own that could
+        // also be a block, but not if another host does not have the file either.
+        if (isMissing && refused == askAgain.size())
+            askAgain.clear();
         urls = std::move(askAgain);
     }
     return std::unexpected(urls.empty() ? missing : failed);

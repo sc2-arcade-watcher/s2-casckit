@@ -23,7 +23,7 @@ namespace casckit {
 using Body = std::vector<std::uint8_t>;
 
 enum class FetchFailure {
-    Missing, ///< Every host answered that the file does not exist.
+    Missing, ///< A host answered that the file does not exist, and no other host can have it.
     Network, ///< At least one host could not be asked, so the file may exist.
     Damaged, ///< A host sent the file, but it failed the caller's check.
 };
@@ -64,7 +64,8 @@ public:
     explicit HttpClient(whiteout::interfaces::HttpHandler& handler, HttpOptions options = {});
 
     /// Download one file. @p urls name the same file on different hosts, in order of preference.
-    /// A host that answers 404 or 410 is not asked again; other failures are retried.
+    /// A host that answers 404 or 410 is not asked again; other failures are retried. An answer of
+    /// 403 counts like 404 once another host has given that.
     std::expected<Body, FetchError> get(const std::vector<std::string>& urls,
                                         const Check& check = {});
 

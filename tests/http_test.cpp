@@ -88,6 +88,38 @@ TEST_CASE("a file missing on every host is not asked for again") {
     CHECK(waits.empty());
 }
 
+TEST_CASE("a refused file is missing only if another host says so") {
+    FakeHttp fake;
+    HttpClient http(fake, fastOptions());
+    const std::string refusing = "https://one.test/a";
+    const std::string other = "https://two.test/a";
+    fake.answers[refusing] = {FakeHttp::status(403)};
+    SECTION("the other does") {
+        for (const auto& urls : {std::vector{refusing, other}, std::vector{other, refusing}}) {
+            fake.requests.clear();
+            const auto body = http.get(urls);
+            REQUIRE_FALSE(body);
+            CHECK(body.error().failure == FetchFailure::Missing);
+            CHECK(fake.requests.size() == 2);
+        }
+    }
+    SECTION("the other has the file") {
+        fake.answers[other] = {FakeHttp::ok("x")};
+        CHECK(http.get({refusing, other}));
+    }
+    SECTION("the other is down") {
+        fake.downHosts = {"two.test"};
+        const auto body = http.get({refusing, other});
+        REQUIRE_FALSE(body);
+        CHECK(body.error().failure == FetchFailure::Network);
+    }
+    SECTION("there is no other") {
+        const auto body = http.get({refusing});
+        REQUIRE_FALSE(body);
+        CHECK(body.error().failure == FetchFailure::Network);
+    }
+}
+
 TEST_CASE("a file is not called missing while a host cannot be asked") {
     FakeHttp fake;
     fake.downHosts = {"b.test"};
