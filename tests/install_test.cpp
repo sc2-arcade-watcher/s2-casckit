@@ -155,7 +155,7 @@ TEST_CASE("parseInstallArgs") {
     CHECK(options->clientFilesOnly);
     CHECK(options->locales.text == "deDE");
     CHECK(options->locales.assets == "enUS");
-    CHECK(options->build.build == 300);
+    CHECK(options->build.build == 300u);
     CHECK(options->build.cdnRegion == "eu");
     CHECK(parseInstallArgs({"--dry-run"}));
     CHECK(parseInstallArgs({"--help"})->help);
