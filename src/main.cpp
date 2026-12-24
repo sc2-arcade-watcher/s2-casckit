@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+#include <algorithm>
 #include <cstdio>
 #include <iostream>
 #include <string_view>
@@ -8,6 +9,9 @@
 #include <io.h>
 #else
 #include <unistd.h>
+#endif
+#ifdef CASCKIT_LOADS_CURL
+#include <dlfcn.h>
 #endif
 
 #include <whiteout/utils/simple_http_handler.h>
@@ -43,6 +47,19 @@ bool errIsTerminal() {
 #endif
 }
 
+/// Whether downloads can work at all. Only a standalone build for Linux has to ask: it loads libcurl
+/// at run time, under these names. Without it, every server would seem to be down.
+bool canDownload() {
+#ifdef CASCKIT_LOADS_CURL
+    for (const char* const name : {"libcurl.so.4", "libcurl-gnutls.so.4"})
+        if (dlopen(name, RTLD_NOW | RTLD_LOCAL)) // Stays loaded for WhiteoutLib.
+            return true;
+    return false;
+#else
+    return true;
+#endif
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -61,6 +78,13 @@ int main(int argc, char** argv) {
         return casckit::ExitOk;
     }
     if (command == "resolve" || command == "install" || command == "update") {
+        const bool help = std::ranges::any_of(
+            args, [](std::string_view arg) { return arg == "--help" || arg == "-h"; });
+        if (!help && !canDownload()) {
+            std::cerr << "casckit: downloads need libcurl, which is not installed. Its package is "
+                         "libcurl4 on Debian and Ubuntu, libcurl on Fedora and curl on Arch\n";
+            return casckit::ExitNetwork;
+        }
         // Enough workers for every host of a region (three at most) at two requests each.
         whiteout::utils::SimpleHttpHandler handler(8);
         casckit::HttpClient http(handler);

@@ -70,6 +70,8 @@ target_link_libraries(casckit PRIVATE casckit_core)
 target_compile_definitions(casckit PRIVATE CASCKIT_VERSION="${PROJECT_VERSION}")
 if(CASCKIT_STANDALONE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(casckit PRIVATE -static-libstdc++ -static-libgcc)
+    target_compile_definitions(casckit PRIVATE CASCKIT_LOADS_CURL)
+    target_link_libraries(casckit PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 # The program with everything its licenses ask for.

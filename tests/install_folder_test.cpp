@@ -194,7 +194,8 @@ TEST_CASE("clearLeftovers says what it cannot remove") {
     fs::create_directories(folder.path / "SC2Data" / "data");
     fs::permissions(folder.path / "SC2Data", fs::perms::owner_read | fs::perms::owner_exec);
     const std::string problem = casckit::clearLeftovers(folder.path);
-    fs::permissions(folder.path / "SC2Data", fs::perms::owner_all);
+    std::error_code gone; // Root removes it all the same.
+    fs::permissions(folder.path / "SC2Data", fs::perms::owner_all, gone);
     if (problem.empty())
         SKIP("permissions do not stop this user");
     CHECK(problem.find("cannot remove 'SC2Data/data'") != std::string::npos);

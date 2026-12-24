@@ -52,17 +52,27 @@ jobs:
           name: ${{ steps.pack.outputs.name }}
           path: ${{ steps.pack.outputs.name }}.tar.gz
           if-no-files-found: error
+          retention-days: 14
 
-  # On another distribution than the one it was built on, with that one's libcurl.
+  # On another distribution than the one it was built on: without libcurl, and then with that one's.
   try-linux:
     needs: linux
     runs-on: ubuntu-24.04
+    container: debian:12-slim
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.linux.outputs.name }}
       - run: tar -xzf "${{ needs.linux.outputs.name }}.tar.gz"
       - run: ls -l "${{ needs.linux.outputs.name }}"
+      - name: Without libcurl
+        run: |
+          code=0
+          ./${{ needs.linux.outputs.name }}/casckit resolve 2> message || code=$?
+          cat message
+          test "$code" = 3
+          grep -q 'libcurl4 on Debian' message
+      - run: apt-get update && apt-get install -y --no-install-recommends libcurl4 ca-certificates
       - run: ./${{ needs.linux.outputs.name }}/casckit resolve
 
   windows:
@@ -102,3 +112,4 @@ jobs:
           name: ${{ steps.pack.outputs.name }}
           path: ${{ steps.pack.outputs.name }}.zip
           if-no-files-found: error
+          retention-days: 14
