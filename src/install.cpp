@@ -34,9 +34,10 @@ offline. If it is interrupted, run it again with the same folder: it goes on
 with the same build and languages, and downloads only what is missing.
 
   --dry-run               print what an install needs, and write nothing
-  --client-files-only     write only the program files (Versions and Support64).
-                          The folder must be new, empty, or from an earlier run
-                          with this option; the game data cannot be added later
+  --client-files-only     write only the program files (Versions, Support64 and
+                          Support/BlizzardBrowser). The folder must be new,
+                          empty, or from an earlier run with this option; the
+                          game data cannot be added later
   --no-verify             do not read all game data again at the end
   --servers <s>           where the client itself may download missing game data:
                           offline (nowhere, the default) or blizzard
@@ -70,7 +71,7 @@ std::expected<void, ResolveError> dryRun(BuildFiles& files, const ResolvedBuild&
 }
 
 /// Why @p folder cannot take the program files, or an empty string. Another install is refused:
-/// it always has files besides these two folders.
+/// it always has files besides these folders.
 std::string folderProblem(const fs::path& folder) {
     std::error_code error;
     const fs::file_status status = fs::status(folder, error);
@@ -83,7 +84,7 @@ std::string folderProblem(const fs::path& folder) {
     fs::directory_iterator entry(folder, error);
     for (; !error && entry != fs::directory_iterator(); entry.increment(error)) {
         const std::u8string name = entry->path().filename().u8string();
-        if (name != u8"Versions" && name != u8"Support64")
+        if (name != u8"Versions" && name != u8"Support64" && name != u8"Support")
             return "it has other files, such as '" + std::string(name.begin(), name.end()) +
                    "'; choose a new or empty folder";
     }

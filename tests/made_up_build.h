@@ -102,6 +102,7 @@ struct World {
         addProgram(kExePath, "the program", Place::Unlisted);
         addProgram("Support64/a.dll", "library a", Place::Archive);
         addProgram("Support64/b.dll", "library b", Place::Loose);
+        addProgram("Support/BlizzardBrowser/c.exe", "browser", Place::Archive);
         addProgram("Support/other.dll", "not needed", Place::Archive);
 
         const auto source = casc::MndxCatalog::open(readFile(CASCKIT_TEST_ROOT), {});

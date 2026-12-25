@@ -22,7 +22,7 @@ Check the game data in an install folder: that every file its index lists is
 there and matches its checksum, and that all is laid out the way the client
 needs it. Files that the index does not list are not noticed as missing.
 Nothing is changed or downloaded, and all of the data is read, which can take
-minutes. The program files (Versions, Support64) are not checked.
+minutes. The program files (Versions, Support64, Support) are not checked.
 
 Do not run it while the game is running: the client changes the data.
 
@@ -151,7 +151,7 @@ void printReport(const casc::StoreVerifyReport& report, ExitCode code, bool json
     if (report.partialBlobs > 0)
         out << "in part       " << report.partialBlobs
             << " files the client has not loaded in full; what is there was checked\n";
-    out << "not checked   the program files (Versions, Support64)\n";
+    out << "not checked   the program files (Versions, Support64, Support)\n";
     for (std::size_t i = 0; i < printed; ++i) {
         const casc::StoreProblem& problem = report.problems[i];
         out << wordFor(problem.kind) << ": " << problem.file << ": " << problem.text << "\n";

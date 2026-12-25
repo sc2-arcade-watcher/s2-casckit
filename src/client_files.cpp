@@ -82,7 +82,8 @@ std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
         std::string path = entry->name;
         std::ranges::replace(path, '\\', '/');
         const std::string key = lower(path);
-        if (!key.starts_with("versions/") && !key.starts_with("support64/"))
+        if (!key.starts_with("versions/") && !key.starts_with("support64/") &&
+            !key.starts_with("support/blizzardbrowser/"))
             continue;
         if (!isSafePath(path))
             return std::unexpected("the install manifest has an unsafe path: " + entry->name);

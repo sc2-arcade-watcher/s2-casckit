@@ -62,7 +62,7 @@ TEST_CASE("install --dry-run shows what is needed") {
     INFO(text);
     CHECK(contains(text, "5.0.0.300 (pinned)"));
     CHECK(contains(text, "2 files of 2 packages"));
-    CHECK(contains(text, "3 files, "));
+    CHECK(contains(text, "4 files, "));
 
     REQUIRE(w.run({"--dry-run", "--text-locale", "deDE"}) == ExitOk);
     CHECK(contains(w.out.str(), "3 files of 3 packages"));
@@ -76,13 +76,14 @@ TEST_CASE("install --client-files-only writes the program files") {
     CHECK(textOf(readFile(fs::path(target) / kExePath)) == "the program");
     CHECK(textOf(readFile(fs::path(target) / "Support64/a.dll")) == "library a");
     CHECK(textOf(readFile(fs::path(target) / "Support64/b.dll")) == "library b");
-    CHECK_FALSE(fs::exists(fs::path(target) / "Support"));
+    CHECK(textOf(readFile(fs::path(target) / "Support/BlizzardBrowser/c.exe")) == "browser");
+    CHECK_FALSE(fs::exists(fs::path(target) / "Support/other.dll"));
 
     SECTION("and a second run fetches only what is missing or damaged") {
         std::ofstream(fs::path(target) / "Support64/b.dll", std::ios::binary) << "library x";
         w.fake.requests.clear();
         REQUIRE(w.run({target, "--client-files-only"}) == ExitOk);
-        CHECK(contains(w.out.str(), "3 files, 2 there already"));
+        CHECK(contains(w.out.str(), "4 files, 3 there already"));
         CHECK(textOf(readFile(fs::path(target) / "Support64/b.dll")) == "library b");
         const std::string exe = World::url("data", toHex(w.eKeyOf["the program"]));
         CHECK(std::ranges::find(w.fake.requests, exe) == w.fake.requests.end());
@@ -171,7 +172,8 @@ TEST_CASE("install writes a whole store") {
     REQUIRE(store);
     for (const auto& [content, eKey] : w.eKeyOf) {
         const bool other = content == "german, which is longer.txt" || content == "not needed" ||
-                           content == "the program" || content.starts_with("library");
+                           content == "the program" || content == "browser" ||
+                           content.starts_with("library");
         INFO(content.substr(0, 40));
         CHECK(store->hasBlob(eKey) == !other);
         blobs += !other;

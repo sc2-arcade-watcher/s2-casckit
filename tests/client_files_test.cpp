@@ -14,21 +14,24 @@ using casckit::ClientFile;
 using casckit::selectClientFiles;
 using whiteout::storages::casc::InstallManifest;
 
-TEST_CASE("selectClientFiles takes the Windows files of two folders") {
+TEST_CASE("selectClientFiles takes the Windows programs and the login browser") {
     const auto manifest = InstallManifest::open(
         makeInstallManifest({{"Versions/Base1/SC2_x64.exe", keyNumber(1), 10, true},
                              {"Support64\\sub\\a.dll", keyNumber(2), 20, true},
                              {"Support/b.dll", keyNumber(3), 30, true},
+                             {"Support\\BlizzardBrowser\\c.exe", keyNumber(6), 60, true},
+                             {"Support/BlizzardBrowser2/d.exe", keyNumber(7), 70, true},
                              {"Versions/Base1/SC2.app", keyNumber(4), 40, false},
                              {"readme.txt", keyNumber(5), 50, true}}));
     REQUIRE(manifest);
     const auto files = selectClientFiles(*manifest);
     REQUIRE(files);
-    REQUIRE(files->size() == 2);
+    REQUIRE(files->size() == 3);
     CHECK((*files)[0].path == "Versions/Base1/SC2_x64.exe");
     CHECK((*files)[0].cKey == keyNumber(1));
     CHECK((*files)[0].size == 10);
     CHECK((*files)[1].path == "Support64/sub/a.dll");
+    CHECK((*files)[2].path == "Support/BlizzardBrowser/c.exe");
 }
 
 TEST_CASE("selectClientFiles needs the 64-bit client") {

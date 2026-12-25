@@ -54,13 +54,13 @@ $ casckit install --dry-run
 build         5.0.17.98370 (live)
 locales       enUS texts, enUS voices
 game data     189678 files of 1100 packages, 26246.5 MB
-programs      58 files, 241.6 MB
-to download   26507.5 MB
+programs      124 files, 363.6 MB
+to download   26562.8 MB
 ```
 
-`casckit install <folder>` downloads the client into a new or empty folder: the programs, that is `Versions` and `Support64`,
-and the game data that the client needs to start offline, for one language of texts and one of voices (`--text-locale`,
-`--asset-locale`). `--dry-run` only shows what that is. At least 1 GiB must stay free.
+`casckit install <folder>` downloads the client into a new or empty folder: the programs, that is `Versions`, `Support64` and
+`Support/BlizzardBrowser`, and the game data that the client needs to start offline, for one language of texts and one of
+voices (`--text-locale`, `--asset-locale`). `--dry-run` only shows what that is. At least 1 GiB must stay free.
 
 If it is interrupted, run it again with the same folder. It goes on with the same build and languages, which it keeps in
 `casckit-install.txt`, and downloads only what is missing. A finished install is never changed; `casckit update` does that.
@@ -68,9 +68,12 @@ If it is interrupted, run it again with the same folder. It goes on with the sam
 - Every download is checked against its key, and all game data is read again at the end (`--no-verify` leaves that out).
 - The client is given no server to download from, so what is not installed, such as other languages, is missing in the game.
   With `--servers blizzard` it can fetch missing files itself, but it then contacts Blizzard at every start, and can hang
-  there if a firewall drops the connection. Logging in has not been tested without it.
-- Other program files, such as `Support` with the built-in browser, are left out: the 64-bit client starts offline without
-  them, but what else needs them has not been tested.
+  there if a firewall drops the connection.
+- The client starts offline up to its login screen, which is bound to Battle.net services by default: the login form is a web
+  page shown by `Support/BlizzardBrowser`, and "Play Offline" asks for an earlier login. Logging in on an install made by
+  casckit has not been tested yet. A later change is meant to support third-party servers, and to skip the login screen and
+  go directly to offline play; how is still to be decided.
+- Other program files, such as the rest of `Support`, are left out; what needs them has not been tested.
 - A slow connection only takes longer: a request is given up when nothing has arrived for about a minute.
 
 `--client-files-only` downloads only the programs. Run again, it fetches what is missing or damaged. The game data cannot be
@@ -94,7 +97,7 @@ $ casckit verify "StarCraft II"
 good          2 configs, 152 indexes, 189771 files
 listed        189773 records in 16 .idx files, 0 journal slots
 no checksum   1 patch manifests
-not checked   the program files (Versions, Support64)
+not checked   the program files (Versions, Support64, Support)
 damaged-blob: SC2Data/data/data.023: ef4f0878fecf26fd93 at 173619300: chunk 1 does not match its MD5
 result        damaged, 1 problem
 ```

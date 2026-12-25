@@ -127,7 +127,7 @@ TEST_CASE("a folder with a finished install is refused") {
 }
 
 TEST_CASE("a folder with only program files is refused") {
-    for (const char* name : {"Versions", "Support64"}) {
+    for (const char* name : {"Versions", "Support64", "Support"}) {
         const TempFolder folder;
         put(folder.path / name / "a.dll");
         checkRefused(folder.path, "only program files, from --client-files-only");

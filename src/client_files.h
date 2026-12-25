@@ -23,9 +23,10 @@ struct ClientFile {
     std::uint32_t size = 0;
 };
 
-/// The Windows files below `Versions` and `Support64`: enough to start the 64-bit client. The error
-/// is a message for the user, also when the manifest has no 64-bit client or a path that could lead
-/// out of the install folder.
+/// The Windows files below `Versions` and `Support64`, enough to start the 64-bit client, and below
+/// `Support/BlizzardBrowser`, without which it cannot show the Battle.net login form. The error is a
+/// message for the user, also when the manifest has no 64-bit client or a path that could lead out
+/// of the install folder.
 std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
     const whiteout::storages::casc::InstallManifest& manifest);
 

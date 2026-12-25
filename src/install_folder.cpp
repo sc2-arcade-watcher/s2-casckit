@@ -213,7 +213,7 @@ std::expected<FolderKind, std::string> inspectFolder(const fs::path& folder) {
     bool marker = false;
     bool temporary = false;
     bool store = false;
-    bool programs = false;
+    std::optional<fs::path> programs;
     std::optional<fs::path> other;
     fs::directory_iterator entry(folder, error);
     for (; !error && entry != fs::directory_iterator(); entry.increment(error)) {
@@ -227,8 +227,9 @@ std::expected<FolderKind, std::string> inspectFolder(const fs::path& folder) {
             marker = true;
         } else if (name == temporaryName && fs::is_regular_file(type)) {
             temporary = true;
-        } else if ((name == "Versions" || name == "Support64") && fs::is_directory(type)) {
-            programs = true;
+        } else if ((name == "Versions" || name == "Support64" || name == "Support") &&
+                   fs::is_directory(type)) {
+            programs = name;
         } else if (name == "SC2Data" && fs::is_directory(type)) {
             const auto tree = readTree(entry->path());
             if (!tree)
@@ -251,7 +252,7 @@ std::expected<FolderKind, std::string> inspectFolder(const fs::path& folder) {
         return std::unexpected("it holds only program files, from --client-files-only; "
                                "choose a new or empty folder");
     if (programs && !other)
-        other = fs::exists(folder / "Versions", error) ? "Versions" : "Support64";
+        other = programs;
     if (other)
         return std::unexpected("it has other files, such as '" + utf8(*other) +
                                "'; choose a new or empty folder");
