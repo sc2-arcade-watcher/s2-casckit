@@ -38,6 +38,15 @@ struct FakeSystem final : casckit::ClientSystem {
     std::chrono::milliseconds now = 0ms;
     bool goesOn = false;
 
+    /// For a start into a map.
+    std::string portProblem;
+    std::chrono::milliseconds listensAt = 700ms;
+    /// What it answers to each request. After these the connection is broken.
+    std::vector<std::string> answers = {std::string("\x0a\x00\x98\x06\x02", 5),
+                                        "\x12\x02\x08\x01\x98\x06\x03"};
+    std::vector<std::string> requests;
+    bool connected = false;
+
     std::uint32_t ownProcessId() override { return 77; }
     std::expected<LauncherMemory, std::string> createMemory() override {
         if (!memoryProblem.empty())
@@ -45,9 +54,10 @@ struct FakeSystem final : casckit::ClientSystem {
         return LauncherMemory(block);
     }
     std::string start(const casckit::ClientProgram& client) override {
-        // The request must be complete when the client starts.
-        CHECK(block[0x20 / 4] == 4);
-        CHECK(block[0x28 / 4] == 77);
+        // The request must be complete when the client starts. For a map there is none.
+        const bool map = client.arguments.starts_with("-listen");
+        CHECK(block[0x20 / 4] == (map ? 0 : 4));
+        CHECK(block[0x28 / 4] == (map ? 0 : 77));
         if (startProblem.empty())
             started = client;
         return startProblem;
@@ -55,6 +65,23 @@ struct FakeSystem final : casckit::ClientSystem {
     std::optional<std::uint32_t> exitCode() override {
         return endsAt && now >= *endsAt ? std::optional(47u) : std::nullopt;
     }
+    std::expected<std::uint16_t, std::string> freePort() override {
+        if (!portProblem.empty())
+            return std::unexpected(portProblem);
+        return std::uint16_t{4711};
+    }
+    bool connect(std::uint16_t port) override {
+        CHECK(port == 4711);
+        return connected = now >= listensAt && !exitCode();
+    }
+    std::expected<std::string, std::string> ask(const std::string& request) override {
+        CHECK(connected);
+        requests.push_back(request);
+        if (requests.size() > answers.size())
+            return std::unexpected("the connection broke");
+        return answers[requests.size() - 1];
+    }
+    void disconnect() override { connected = false; }
     void wait(std::chrono::milliseconds time) override {
         now += time;
         std::uint32_t& state = block[0x20 / 4];
@@ -92,7 +119,12 @@ struct Install {
         std::ofstream(folder / ".build.info", std::ios::binary)
             << casckit::buildInfoText(marker, "tpr/sc2", casckit::offlineServers());
     }
-    int launch() { return casckit::runLaunch({folder.string()}, &system, out, err); }
+    int launch(const std::vector<std::string>& more = {}) {
+        const std::string install = folder.string();
+        std::vector<std::string_view> args{install};
+        args.insert(args.end(), more.begin(), more.end());
+        return casckit::runLaunch(args, &system, out, err);
+    }
     bool says(const std::string& text) const { return err.str().find(text) != std::string::npos; }
 };
 
@@ -102,8 +134,26 @@ TEST_CASE("launch options") {
     CHECK(casckit::parseLaunchArgs({"a"})->folder == "a");
     CHECK(casckit::parseLaunchArgs({"--help"})->help);
     for (const std::vector<std::string_view>& bad :
-         std::vector<std::vector<std::string_view>>{{}, {""}, {"a", "b"}, {"a", "--map"}})
+         std::vector<std::vector<std::string_view>>{{},
+                                                    {""},
+                                                    {"a", "b"},
+                                                    {"a", "--map"},
+                                                    {"a", "--map", ""},
+                                                    {"--map", "m"},
+                                                    {"a", "--race", "zerg"},
+                                                    {"a", "--level", "3"},
+                                                    {"a", "--map", "m", "--race", "Human"},
+                                                    {"a", "--map", "m", "--level", "0"},
+                                                    {"a", "--map", "m", "--level", "11"},
+                                                    {"a", "--map", "m", "--level", "3x"}})
         CHECK_FALSE(casckit::parseLaunchArgs(bad));
+    const auto map =
+        casckit::parseLaunchArgs({"--map", "m", "a", "--level", "10", "--race", "protoss"});
+    REQUIRE(map);
+    CHECK(map->map == "m");
+    CHECK(map->folder == "a");
+    CHECK(map->match.race == 3);
+    CHECK(map->match.level == 10);
 }
 
 TEST_CASE("launch starts the client with its languages and ends") {
@@ -224,6 +274,97 @@ TEST_CASE("launch warns if the client leaves the handshake open") {
     i.system.finishes = false;
     CHECK(i.launch() == casckit::ExitOk);
     CHECK(i.says("warning"));
+}
+
+TEST_CASE("launch --map loads a map and leaves the client alone") {
+    Install i;
+    const fs::path map = i.temporary.path / "my map.SC2Map";
+    put(map);
+    fs::create_directory(i.temporary.path / "x");
+    const std::string other = (map.parent_path() / "x" / ".." / map.filename()).string();
+    REQUIRE(i.launch({"--map", other, "--race", "zerg", "--level", "7"}) == casckit::ExitOk);
+    REQUIRE(i.system.started);
+    CHECK(i.system.started->arguments ==
+          "-listen 127.0.0.1:4711 -LocaleIdData plPL -LocaleIdAssets enUS");
+    CHECK(i.system.now == 1s);
+    const casckit::Match match{map.string(), 2, 7};
+    CHECK(i.system.requests == std::vector{casckit::createGameRequest(match),
+                                           casckit::joinGameRequest(match)});
+    CHECK_FALSE(i.system.connected);
+    CHECK(i.out.str().find("map           " + map.string() + "\n") != std::string::npos);
+    CHECK(i.out.str().find("\nstarted\n") != std::string::npos);
+    CHECK(i.err.str().empty());
+}
+
+TEST_CASE("launch --map refuses what is not a map file before it starts anything") {
+    Install i;
+    fs::path map = i.temporary.path / "a.SC2Map";
+    std::string reason;
+    SECTION("nothing") { reason = "there is no such file"; }
+    SECTION("a map saved as a folder") {
+        fs::create_directory(map);
+        reason = "it is a folder";
+    }
+#ifndef _WIN32
+    SECTION("a path that the client cannot take") {
+        map = i.temporary.path / std::string(200, 'a') / std::string(60, 'b');
+        put(map);
+        reason = "too long";
+    }
+#endif
+    CHECK(i.launch({"--map", map.string()}) == casckit::ExitBuildNotUsable);
+    CHECK(i.says(reason));
+    CHECK_FALSE(i.system.started);
+}
+
+TEST_CASE("launch --map says why there is no match") {
+    Install i;
+    const fs::path map = i.temporary.path / "a.SC2Map";
+    put(map);
+    int code = casckit::ExitNotStarted;
+    std::string reason;
+    std::size_t requests = 0;
+    SECTION("no port") { reason = i.system.portProblem = "no port"; }
+    SECTION("the client does not start") { reason = i.system.startProblem = "not allowed"; }
+    SECTION("it ends before it listens") {
+        i.system.endsAt = 300ms;
+        reason = "ended with code 47 before it could load the map";
+    }
+    SECTION("it never listens") {
+        i.system.listensAt = 1h;
+        reason = "the client takes no requests";
+    }
+    SECTION("it refuses the map") {
+        i.system.answers = {"\x0a\x0b\x08\x02\x12\x07no file\x98\x06\x01", "", ""};
+        code = casckit::ExitBuildNotUsable;
+        reason = "the client refuses the map: no file";
+        requests = 2;
+    }
+    SECTION("it cannot open the map") {
+        i.system.answers[1] = "\x12\x02\x10\x06\x98\x06\x01";
+        code = casckit::ExitBuildNotUsable;
+        reason = "the client refuses the map: error 6";
+        requests = 3;
+    }
+    SECTION("the connection breaks") {
+        i.system.answers.pop_back();
+        reason = "the connection broke while it loaded the map";
+        requests = 2;
+    }
+    SECTION("it crashes") {
+        i.system.answers.pop_back();
+        i.system.endsAt = 1200ms;
+        reason = "ended with code 47 while it loaded the map";
+        requests = 2;
+    }
+    CHECK(i.launch({"--map", map.string()}) == code);
+    INFO(i.err.str());
+    CHECK(i.says(reason));
+    CHECK(i.system.requests.size() == requests);
+    // The client is not left with a black window.
+    if (code == casckit::ExitBuildNotUsable)
+        CHECK(i.system.requests.back() == casckit::quitRequest());
+    CHECK(i.out.str().find("started") == std::string::npos);
 }
 
 TEST_CASE("launch without Windows") {

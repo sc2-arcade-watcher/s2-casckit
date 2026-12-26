@@ -17,6 +17,7 @@ add_executable(casckit_tests
     build_files_test.cpp
     client_files_test.cpp
     folder_lock_test.cpp
+    game_api_test.cpp
     http_test.cpp
     install_folder_test.cpp
     install_test.cpp

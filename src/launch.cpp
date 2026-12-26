@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "launch.h"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <ostream>
 #include <system_error>
@@ -12,7 +14,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include <windows.h>
+
+#include <winhttp.h>
 #endif
 
 #include "folder_lock.h"
@@ -27,23 +34,37 @@ namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 
 constexpr std::string_view kHelp = R"(usage: casckit launch <folder>
+       casckit launch <folder> --map <file> [--race <r>] [--level <n>]
 
 Start the client in an install folder, without the Battle.net app, in the
 languages that are installed. The command ends when the client has run for ten
 seconds; the client goes on.
 
-The client starts up to its login screen. Only the Windows program can do this.
+The client starts up to its login screen. With --map it starts a match on that
+map instead, against the computer and without a login, and the command ends when
+the match runs. Only the Windows program can do this.
 
-  --help    print this text
+  --map <file>   a map, as one .SC2Map file
+  --race <r>     your race: terran, zerg, protoss or random (default: random)
+  --level <n>    how strong the computer is, 1 to 10; 8 and more cheat
+                 (default: 3)
+  --help         print this text
 
-exit codes: 0 ok, 2 usage, or not the Windows program, 5 folder not usable,
-            8 the client did not start, or ended at once
+exit codes: 0 ok, 2 usage, or not the Windows program, 4 the map cannot be used,
+            5 folder not usable, 8 the client did not start, or ended at once
 )";
 
 constexpr auto kStep = 100ms;
 constexpr auto kAnswerTime = 60s;
 /// A client that does not like the handshake answers it, and ends some seconds later.
 constexpr auto kWatchTime = 10s;
+constexpr auto kConnectStep = 500ms;
+constexpr auto kListenTime = 3min;
+
+/// In the order of the client's numbers for them, which start at 1.
+constexpr std::array<std::string_view, 4> kRaces = {"terran", "zerg", "protoss", "random"};
+/// The client's limit for a path, with its end mark.
+constexpr std::size_t kMapPathSize = 260;
 
 /// All of @p text as a number.
 std::optional<std::uint32_t> number(std::string_view text) {
@@ -88,24 +109,113 @@ std::string startClient(const ClientProgram& client, LauncherMemory memory, Clie
     return {};
 }
 
+/// The path of @p map as the client wants it, or why it cannot be used. The client looks into the
+/// file itself.
+std::expected<std::string, std::string> mapPath(const fs::path& map) {
+    std::error_code error;
+    const fs::file_status status = fs::status(map, error);
+    if (status.type() == fs::file_type::not_found)
+        return std::unexpected("there is no such file");
+    if (fs::is_directory(status))
+        return std::unexpected("it is a folder; save the map as one .SC2Map file");
+    if (!fs::is_regular_file(status))
+        return std::unexpected("it is not a file that can be read");
+    fs::path whole = fs::absolute(map, error).lexically_normal();
+    if (error)
+        return std::unexpected(error.message());
+    std::string path = utf8(whole.make_preferred());
+    if (path.size() >= kMapPathSize)
+        return std::unexpected("its path is too long for the client");
+    return path;
+}
+
+/// Start @p client, let it load @p match, and leave it alone.
+std::expected<void, ResolveError> startMatch(ClientProgram client, const Match& match,
+                                             ClientSystem& system, std::ostream& out) {
+    const auto notStarted = [](std::string problem) {
+        return std::unexpected(ResolveError{ExitNotStarted, std::move(problem)});
+    };
+    const auto port = system.freePort();
+    if (!port)
+        return notStarted(port.error());
+    client.arguments = "-listen 127.0.0.1:" + std::to_string(*port) + " " + client.arguments;
+    if (std::string problem = system.start(client); !problem.empty())
+        return notStarted(std::move(problem));
+
+    for (auto waited = 0ms; !system.connect(*port); waited += kConnectStep) {
+        if (const auto code = system.exitCode())
+            return notStarted(endedText(*code) + " before it could load the map");
+        if (waited >= kListenTime)
+            return notStarted("the client takes no requests; it may still be running");
+        system.wait(kConnectStep);
+    }
+    out << "loading       the map; this can take a minute" << std::endl;
+
+    for (const auto& [request, problemOf] :
+         {std::pair(createGameRequest(match), &createGameProblem),
+          std::pair(joinGameRequest(match), &joinGameProblem)}) {
+        const auto answer = system.ask(request);
+        if (!answer) {
+            system.wait(kConnectStep); // The connection of a client that crashes ends first.
+            const auto code = system.exitCode();
+            return notStarted((code ? endedText(*code) : answer.error()) +
+                              " while it loaded the map");
+        }
+        if (const std::string problem = problemOf(*answer); !problem.empty()) {
+            (void)system.ask(quitRequest()); // It would show a black window.
+            system.disconnect();
+            return std::unexpected(
+                ResolveError{ExitBuildNotUsable, "the client refuses the map: " + problem});
+        }
+    }
+    system.disconnect();
+    return {};
+}
+
 } // namespace
 
 std::expected<LaunchOptions, std::string> parseLaunchArgs(
     const std::vector<std::string_view>& args) {
     LaunchOptions options;
-    for (const std::string_view arg : args) {
-        const std::string name(arg);
-        if (name == "--help" || name == "-h")
+    bool forMap = false;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string name(args[i]);
+        if (name == "--map" || name == "--race" || name == "--level") {
+            if (++i == args.size() || args[i].empty())
+                return std::unexpected(name + " needs a value");
+            const std::string_view value = args[i];
+            forMap |= name != "--map";
+            if (name == "--map") {
+                options.map = value;
+            } else if (name == "--race") {
+                const auto race = std::ranges::find(kRaces, value);
+                if (race == kRaces.end())
+                    return std::unexpected("--race is terran, zerg, protoss or random, not '" +
+                                           std::string(value) + "'");
+                options.match.race = static_cast<std::uint32_t>(race - kRaces.begin()) + 1;
+            } else {
+                const auto level = number(value);
+                if (!level || *level < 1 || *level > 10)
+                    return std::unexpected("--level is a number from 1 to 10, not '" +
+                                           std::string(value) + "'");
+                options.match.level = *level;
+            }
+        } else if (name == "--help" || name == "-h") {
             options.help = true;
-        else if (name.empty() || name.starts_with('-'))
+        } else if (name.empty() || name.starts_with('-')) {
             return std::unexpected("unknown argument '" + name + "'");
-        else if (!options.folder.empty())
+        } else if (!options.folder.empty()) {
             return std::unexpected("more than one folder given");
-        else
+        } else {
             options.folder = name;
+        }
     }
-    if (!options.help && options.folder.empty())
+    if (options.help)
+        return options;
+    if (options.folder.empty())
         return std::unexpected("which folder?");
+    if (forMap && options.map.empty())
+        return std::unexpected("--race and --level are only for --map");
     return options;
 }
 
@@ -162,6 +272,16 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
         return ExitUsage;
     }
 
+    Match match = options->match;
+    if (!options->map.empty()) {
+        auto path = mapPath(options->map);
+        if (!path) {
+            err << "casckit: " << options->map << ": " << path.error() << "\n";
+            return ExitBuildNotUsable;
+        }
+        match.map = std::move(*path);
+    }
+
     const auto badFolder = [&](const std::string& problem) {
         err << "casckit: " << options->folder << ": " << problem << "\n";
         return ExitFolder;
@@ -194,6 +314,19 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
     if (hasOverlay(*installed))
         out << "overlay       this install works only offline" << std::endl;
 
+    if (!match.map.empty()) {
+        out << "map           " << match.map << std::endl;
+        if (const auto started = startMatch(*client, match, *system, out); !started) {
+            err << "casckit: " << started.error().message << "\n";
+            return started.error().code;
+        }
+        out << "started\n"
+               "If the window stays black after the match, close it with its X. Do not use Restart\n"
+               "in the menu of the game, which crashes the client; run this command again."
+            << std::endl;
+        return ExitOk;
+    }
+
     const auto memory = system->createMemory();
     const std::string problem =
         memory ? startClient(*client, *memory, *system, err) : memory.error();
@@ -212,6 +345,11 @@ std::string lastError(const std::string& what) {
     const DWORD code = GetLastError();
     return what + ": " + std::system_category().message(static_cast<int>(code));
 }
+
+struct CloseInternet {
+    void operator()(void* handle) const { WinHttpCloseHandle(handle); }
+};
+using InternetHandle = std::unique_ptr<void, CloseInternet>;
 
 class WindowsClientSystem final : public ClientSystem {
 public:
@@ -278,7 +416,114 @@ public:
 
     void wait(std::chrono::milliseconds time) override { Sleep(static_cast<DWORD>(time.count())); }
 
+    std::expected<std::uint16_t, std::string> freePort() override {
+        // https://learn.microsoft.com/windows/win32/api/winsock/nf-winsock-bind
+        // Port 0 stands for any free one. The client gets it, so it is not kept here.
+        WSADATA data{};
+        if (const int code = WSAStartup(MAKEWORD(2, 2), &data); code != 0)
+            return std::unexpected("cannot use the network: " +
+                                   std::system_category().message(code));
+        std::expected<std::uint16_t, std::string> port =
+            std::unexpected<std::string>("there is no free port for the client");
+        const SOCKET probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (probe != INVALID_SOCKET) {
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            int size = sizeof(address);
+            auto* const where = reinterpret_cast<sockaddr*>(&address);
+            if (bind(probe, where, size) == 0 && getsockname(probe, where, &size) == 0)
+                port = ntohs(address.sin_port);
+            closesocket(probe);
+        }
+        WSACleanup();
+        return port;
+    }
+
+    // https://learn.microsoft.com/windows/win32/winhttp/about-winhttp
+    // No proxy, and answers may take five minutes: the one about the map comes when it is loaded.
+    bool connect(std::uint16_t port) override {
+        constexpr int kConnectTime = 5'000;
+        constexpr int kAnswerTimeout = 300'000;
+        if (!session_)
+            session_.reset(WinHttpOpen(L"casckit", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+        if (!session_ || !WinHttpSetTimeouts(session_.get(), kConnectTime, kConnectTime,
+                                             kAnswerTimeout, kAnswerTimeout))
+            return false;
+        server_.reset(WinHttpConnect(session_.get(), L"127.0.0.1", port, 0));
+        if (!server_)
+            return false;
+        const InternetHandle request(
+            WinHttpOpenRequest(server_.get(), L"GET", L"/sc2api", nullptr, WINHTTP_NO_REFERER,
+                               WINHTTP_DEFAULT_ACCEPT_TYPES, 0));
+        // https://learn.microsoft.com/windows/win32/api/winhttp/nf-winhttp-winhttpwebsocketcompleteupgrade
+        if (!request ||
+            !WinHttpSetOption(request.get(), WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0) ||
+            !WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0,
+                                0) ||
+            !WinHttpReceiveResponse(request.get(), nullptr))
+            return false;
+        connection_.reset(WinHttpWebSocketCompleteUpgrade(request.get(), 0));
+        if (!connection_)
+            return false;
+        // Otherwise WinHTTP sends something of its own every 30 seconds, also while the client is
+        // busy with loading a map. It is not known what the client makes of that.
+        // https://learn.microsoft.com/windows/win32/winhttp/option-flags
+        DWORD interval = 600'000;
+        WinHttpSetOption(connection_.get(), WINHTTP_OPTION_WEB_SOCKET_KEEPALIVE_INTERVAL,
+                         &interval, sizeof(interval));
+        return true;
+    }
+
+    std::expected<std::string, std::string> ask(const std::string& request) override {
+        const auto broken = [](DWORD code) {
+            return std::unexpected("the connection to the client broke (error " +
+                                   std::to_string(code) + ")");
+        };
+        // https://learn.microsoft.com/windows/win32/api/winhttp/nf-winhttp-winhttpwebsocketsend
+        // It does not change the request, though it takes a pointer to changeable bytes.
+        if (const DWORD code = WinHttpWebSocketSend(
+                connection_.get(), WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE,
+                const_cast<char*>(request.data()), static_cast<DWORD>(request.size()));
+            code != NO_ERROR)
+            return broken(code);
+
+        constexpr std::size_t kMostBytes = 1 << 20;
+        std::string answer;
+        std::array<char, 4096> part;
+        while (answer.size() < kMostBytes) {
+            DWORD size = 0;
+            WINHTTP_WEB_SOCKET_BUFFER_TYPE type{};
+            // https://learn.microsoft.com/windows/win32/api/winhttp/nf-winhttp-winhttpwebsocketreceive
+            if (const DWORD code = WinHttpWebSocketReceive(connection_.get(), part.data(),
+                                                           static_cast<DWORD>(part.size()), &size,
+                                                           &type);
+                code != NO_ERROR)
+                return broken(code);
+            answer.append(part.data(), size);
+            if (type == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE)
+                return answer;
+            if (type != WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE)
+                break;
+        }
+        return std::unexpected("the client gave no usable answer");
+    }
+
+    void disconnect() override {
+        // It says that the connection ends, and does not wait for the client to agree.
+        // https://learn.microsoft.com/windows/win32/api/winhttp/nf-winhttp-winhttpwebsocketshutdown
+        if (connection_)
+            WinHttpWebSocketShutdown(connection_.get(), WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS,
+                                     nullptr, 0);
+        connection_.reset();
+    }
+
 private:
+    // Closed in the opposite order.
+    InternetHandle session_;
+    InternetHandle server_;
+    InternetHandle connection_;
     HANDLE mapping_ = nullptr;
     void* view_ = nullptr;
     HANDLE process_ = nullptr;

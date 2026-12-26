@@ -48,6 +48,7 @@ add_library(casckit_core STATIC
     src/build_files.cpp
     src/client_files.cpp
     src/folder_lock.cpp
+    src/game_api.cpp
     src/http.cpp
     src/install.cpp
     src/install_folder.cpp
@@ -69,6 +70,9 @@ target_include_directories(casckit_core
     PUBLIC src
     PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(casckit_core PUBLIC whiteout_casc whiteout_core Threads::Threads)
+if(WIN32)
+    target_link_libraries(casckit_core PUBLIC winhttp ws2_32) # launch --map
+endif()
 
 add_executable(casckit src/main.cpp)
 if(MSVC)

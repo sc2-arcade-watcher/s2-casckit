@@ -31,7 +31,7 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 | `casckit update` | bring an install to another build, downloading only what it lacks | works |
 | `casckit overlay` | add new mod packages or replace shipped files (new root manifest, ENCODING entries, build config) | works |
 | `casckit verify` | check a store against the client's format rules | works |
-| `casckit launch` | start the client the way the Battle.net app does (local launcher handshake; Windows only) | works |
+| `casckit launch` | start the client the way the Battle.net app does, or directly into a map (Windows only) | works |
 
 ### `casckit resolve`
 
@@ -73,8 +73,8 @@ If it is interrupted, run it again with the same folder. It goes on with the sam
   there if a firewall drops the connection.
 - The client starts offline up to its login screen, which is bound to Battle.net services by default: the login form is a web
   page shown by `Support/BlizzardBrowser`, and "Play Offline" asks for an earlier login. Logging in on an install made by
-  casckit has not been tested yet. A later change is meant to support third-party servers, and to skip the login screen and
-  go directly to offline play; how is still to be decided.
+  casckit has not been tested yet. A single map can be played without it, with [`launch --map`](#casckit-launch). A later
+  change is meant to support third-party servers, and to go directly to the offline menus; how is still to be decided.
 - Other program files, such as the rest of `Support`, are left out; what needs them has not been tested.
 - A slow connection only takes longer: a request is given up when nothing has arrived for about a minute.
 
@@ -150,6 +150,20 @@ the login screen, see [above](#casckit-install). The command ends when the clien
 If the client does not start, the exit code is 8 and the reason is printed.
 
 Only the Windows program can do this. Starting the real client inside Wine has not been tested.
+
+```
+> casckit launch "StarCraft II" --map "maps\My Map.SC2Map" --race zerg --level 5
+```
+
+Starts a match on that map against one computer opponent, without a login; the command ends when the match runs. Levels go
+from 1, very easy, to 10; 8 and more cheat. The map must be one `.SC2Map` file, not a folder. It can use mods that were added
+with `casckit overlay`.
+
+- It uses the client's own interface for programs, which Blizzard has [published](https://github.com/Blizzard/s2client-proto)
+  and which only programs on the same computer can reach. It stays open while the client runs.
+- The window can stay black after a match, instead of the score screen: close it with its X.
+- Do not use Restart in the menu of the game, which crashes the client. Run the command again.
+- The menus, the campaign, lobbies of custom games and everything online are not reached this way.
 
 ## Build
 

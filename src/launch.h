@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //
-// `casckit launch`: start an installed client the way the Battle.net app does.
+// `casckit launch`: start an installed client the way the Battle.net app does, or into a map.
 #pragma once
 
 #include <chrono>
@@ -14,12 +14,15 @@
 #include <string_view>
 #include <vector>
 
+#include "game_api.h"
 #include "launcher_ipc.h"
 
 namespace casckit {
 
 struct LaunchOptions {
     std::filesystem::path folder;
+    std::filesystem::path map; ///< Empty for a start up to the login screen.
+    Match match;               ///< Its map is not set here.
     bool help = false;
 };
 
@@ -53,6 +56,16 @@ public:
     /// The exit code of the started program, if it has ended.
     virtual std::optional<std::uint32_t> exitCode() = 0;
     virtual void wait(std::chrono::milliseconds time) = 0;
+
+    // The client's interface for programs, which it offers if it is started with -listen.
+
+    /// A port of 127.0.0.1 that nothing uses.
+    virtual std::expected<std::uint16_t, std::string> freePort() = 0;
+    /// Try once to connect to the client. @return Whether it listens on @p port.
+    virtual bool connect(std::uint16_t port) = 0;
+    /// Send a request and wait for its answer. The error is why there is none.
+    virtual std::expected<std::string, std::string> ask(const std::string& request) = 0;
+    virtual void disconnect() = 0;
 };
 
 /// The real one, or null if this is not a Windows program.
