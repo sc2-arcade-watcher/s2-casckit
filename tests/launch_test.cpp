@@ -56,8 +56,8 @@ struct FakeSystem final : casckit::ClientSystem {
     std::string start(const casckit::ClientProgram& client) override {
         // The request must be complete when the client starts. For a map there is none.
         const bool map = client.arguments.starts_with("-listen");
-        CHECK(block[0x20 / 4] == (map ? 0 : 4));
-        CHECK(block[0x28 / 4] == (map ? 0 : 77));
+        CHECK(block[0x20 / 4] == (map ? 0u : 4u));
+        CHECK(block[0x28 / 4] == (map ? 0u : 77u));
         if (startProblem.empty())
             started = client;
         return startProblem;
