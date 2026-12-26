@@ -25,6 +25,14 @@ std::string_view trim(std::string_view text) {
     return text.substr(first, text.find_last_not_of(" \t\r") - first + 1);
 }
 
+/// The key of a `key = value` line, or an empty text.
+std::string_view keyOf(std::string_view line) {
+    const std::size_t equals = line.find('=');
+    if (line.starts_with('#') || equals == std::string_view::npos)
+        return {};
+    return trim(line.substr(0, equals));
+}
+
 } // namespace
 
 bool isHexKey(std::string_view text) {
@@ -89,14 +97,17 @@ ConfigText ConfigText::parse(std::string_view text) {
 }
 
 std::optional<std::string_view> ConfigText::value(std::string_view key) const {
-    for (const std::string_view line : lines_) {
-        const std::size_t equals = line.find('=');
-        if (line.starts_with('#') || equals == std::string_view::npos)
-            continue;
-        if (trim(line.substr(0, equals)) == key)
-            return trim(line.substr(equals + 1));
-    }
+    for (const std::string_view line : lines_)
+        if (keyOf(line) == key)
+            return trim(line.substr(line.find('=') + 1));
     return std::nullopt;
+}
+
+bool ConfigText::set(std::string_view key, std::string_view value) {
+    if (std::ranges::count(lines_, key, keyOf) != 1)
+        return false;
+    *std::ranges::find(lines_, key, keyOf) = std::string(key) + " = " + std::string(value);
+    return true;
 }
 
 std::vector<std::string_view> ConfigText::words(std::string_view key) const {

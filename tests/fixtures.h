@@ -165,9 +165,15 @@ struct EncodingRow {
     casckit::Key eKey{};
     std::uint64_t size = 0;
     std::uint64_t encodedSize = 0;
+    std::uint32_t spec = 0; ///< Index into kSpecs.
 };
 
-/// A decoded encoding table with 1 KiB pages and one encoding, `n`.
+/// The first fits all contents. The others are ones that WhiteoutLib cannot write; the made-up
+/// blobs are not really encoded like that.
+inline const std::vector<std::string> kSpecs = {
+    "n", "b:{16K*=z:{6,mpq}}", "b:64K*=e:{0123456789abcdef,01234567,z:{6},salsa20}"};
+
+/// A decoded encoding table with 1 KiB pages.
 inline Bytes makeEncoding(std::vector<EncodingRow> rows) {
     struct Page {
         casckit::Key first{};
@@ -193,7 +199,7 @@ inline Bytes makeEncoding(std::vector<EncodingRow> rows) {
     for (const EncodingRow& row : rows) {
         Bytes bytes;
         append(bytes, row.eKey);
-        appendBE(bytes, 0, 4);
+        appendBE(bytes, row.spec, 4);
         appendBE(bytes, row.encodedSize, 5);
         addRow(byEKey, row.eKey, bytes);
     }
@@ -202,8 +208,12 @@ inline Bytes makeEncoding(std::vector<EncodingRow> rows) {
     appendBE(table, byCKey.size(), 4);
     appendBE(table, byEKey.size(), 4);
     appendBE(table, 0, 1);
-    appendBE(table, 2, 4);
-    append(table, Bytes{'n', 0});
+    std::string specs;
+    for (const std::string& spec : kSpecs)
+        specs += spec + '\0';
+    appendBE(table, specs.size(), 4);
+    append(table, bytesOf(specs));
+    std::string trailer = "b:{22=n," + std::to_string(specs.size()) + "=n";
     for (std::vector<Page>* pages : {&byCKey, &byEKey}) {
         for (Page& page : *pages) {
             page.bytes.resize(kPage);
@@ -212,8 +222,10 @@ inline Bytes makeEncoding(std::vector<EncodingRow> rows) {
         }
         for (const Page& page : *pages)
             append(table, page.bytes);
+        trailer += "," + std::to_string(32 * pages->size()) + "=n," +
+                   std::to_string(kPage * pages->size()) + "=n";
     }
-    append(table, bytesOf("n"));
+    append(table, bytesOf(trailer + ",*=n}"));
     return table;
 }
 

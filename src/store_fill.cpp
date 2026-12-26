@@ -18,9 +18,6 @@ namespace casc = whiteout::storages::casc;
 
 namespace {
 
-/// To leave free besides what is written.
-constexpr std::uint64_t kSpareSpace = 1 << 30;
-
 std::uint64_t totalSize(const WantedBlobs& blobs) {
     std::uint64_t bytes = 0;
     for (const auto& [key, size] : blobs)
@@ -167,6 +164,26 @@ std::expected<void, ResolveError> placeClientFiles(const std::vector<ClientFile>
             if (const std::string problem = placeClientFile(folder, file); !problem.empty())
                 return badFolder(problem);
     return {};
+}
+
+std::expected<casc::RawStoreWriter, ResolveError> openStore(const fs::path& folder) {
+    casc::RawAppendError why = casc::RawAppendError::None;
+    auto writer = casc::RawStoreWriter::append(utf8(folder), {}, &why);
+    if (writer)
+        return std::move(*writer);
+    switch (why) {
+    case casc::RawAppendError::Damaged:
+        return std::unexpected(ResolveError{
+            ExitDamaged, "its game data is damaged; 'casckit verify' lists the problems. Install "
+                         "into a new folder"});
+    case casc::RawAppendError::InUse:
+        return badFolder("the game is running; close it first");
+    case casc::RawAppendError::Inaccessible:
+        return badFolder("its game data cannot be read or changed");
+    default:
+        return badFolder("its game data is in a state that casckit cannot add to; install into a "
+                         "new folder");
+    }
 }
 
 std::expected<void, ResolveError> fillStore(HttpClient& http, const NewBuild& newBuild,

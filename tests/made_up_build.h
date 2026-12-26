@@ -81,7 +81,7 @@ struct World {
                 looseIndex.push_back({blob.eKey, size, 0});
         }
         eKeyOf[content] = blob.eKey;
-        encoding.push_back({md5(bytesOf(content)), blob.eKey, content.size(), size});
+        encoding.push_back({md5(bytesOf(content)), blob.eKey, content.size(), size, 0});
         return encoding.back();
     }
 
@@ -114,9 +114,12 @@ struct World {
         addGameFile("mods/a.sc2mod/dede.sc2data", "german, which is longer.txt", Place::Archive);
         if (more > 0)
             addGameFile("mods/a.sc2mod/base.sc2data", "shaders/unchecked.bin", Place::Loose);
-        for (int i = 0; i < more; ++i)
+        for (int i = 0; i < more; ++i) {
             addGameFile("mods/a.sc2mod/base.sc2data", "file" + std::to_string(i),
                         i % 4 == 0 ? Place::Loose : Place::Archive);
+            // One of each of the other encodings: file1 and file2.
+            encoding.back().spec = i < 3 ? static_cast<std::uint32_t>(i) : 0;
+        }
         publish(300);
     }
 

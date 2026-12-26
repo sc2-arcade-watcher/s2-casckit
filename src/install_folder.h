@@ -77,7 +77,15 @@ struct InstalledBuild {
     std::string buildConfig;
     std::string cdnConfig;
     BuildInfoServers servers;
+    std::string cdnPath;
 };
+
+/// Whether the client uses a changed build of `casckit overlay`. The marker then still names
+/// Blizzard's build. After a stopped update it is the version that differs.
+inline bool hasOverlay(const InstalledBuild& installed) {
+    return installed.version == installed.marker.version &&
+           installed.buildConfig != installed.marker.buildConfig;
+}
 
 /// Read it, or why @p folder has none. Changes nothing.
 std::expected<InstalledBuild, std::string> readInstalled(const std::filesystem::path& folder);

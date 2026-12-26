@@ -349,7 +349,8 @@ std::expected<InstalledBuild, std::string> readInstalled(const fs::path& folder)
         return std::string(table->cell(0, column).value_or(""));
     };
     InstalledBuild installed{std::move(*marker), cell("Version"), cell("Build Key"),
-                             cell("CDN Key"),    {cell("CDN Hosts"), cell("CDN Servers")}};
+                             cell("CDN Key"),    {cell("CDN Hosts"), cell("CDN Servers")},
+                             cell("CDN Path")};
     if (!isVersion(installed.version) || !isHexKey(installed.buildConfig) ||
         !isHexKey(installed.cdnConfig) || cell("Active") != "1")
         return std::unexpected("its .build.info is not one that casckit wrote");

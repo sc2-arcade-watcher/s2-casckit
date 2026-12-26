@@ -27,6 +27,9 @@ struct InstallEnvironment {
     FreeSpace space = freeSpace;
 };
 
+/// What must stay free on the disk.
+inline constexpr std::uint64_t kSpareSpace = 1 << 30;
+
 struct Needed {
     std::size_t gameFiles = 0; ///< That the client checks before it starts offline.
     std::size_t packages = 0;
@@ -59,6 +62,10 @@ std::expected<NewBuild, ResolveError> fetchNewBuild(HttpClient& http, const Reso
 std::string spaceProblem(const NewBuild& newBuild,
                          const whiteout::storages::casc::RawStoreWriter* writer,
                          const std::filesystem::path& folder, const FreeSpace& query);
+
+/// Open the store in @p folder to add to it.
+std::expected<whiteout::storages::casc::RawStoreWriter, ResolveError> openStore(
+    const std::filesystem::path& folder);
 
 /// Download the files of @p list that @p folder does not have, and check them on the disk. They
 /// are only staged: placeClientFiles() gives them their names.

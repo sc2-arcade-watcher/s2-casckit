@@ -24,9 +24,11 @@ add_executable(casckit_tests
     md5_test.cpp
     ngdp_text_test.cpp
     output_test.cpp
+    overlay_test.cpp
     pins_test.cpp
     required_set_test.cpp
     resolve_test.cpp
+    store_read_test.cpp
     update_test.cpp
     verify_test.cpp
 )

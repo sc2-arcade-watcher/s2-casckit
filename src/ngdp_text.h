@@ -51,6 +51,9 @@ public:
     /// The value split on spaces; empty if the key is missing.
     std::vector<std::string_view> words(std::string_view key) const;
 
+    /// Give @p key another value. Fails, and changes nothing, unless exactly one line has it.
+    bool set(std::string_view key, std::string_view value);
+
     std::string text() const;
 
 private:

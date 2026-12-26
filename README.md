@@ -3,8 +3,7 @@
 An unofficial command-line tool that installs the StarCraft II client as a local CASC store from Blizzard's public content
 delivery network, adds custom mods or replaces shipped files in that store, verifies it, and starts the client.
 
-> **Status: early development.** `casckit resolve`, `install`, `update`, `verify` and `launch` work; `overlay` is planned. No
-> release yet.
+> **Status: early development.** All commands below work. No release yet.
 > The format rules it relies on are published in
 > [sc2-file-format-docs](https://github.com/sc2-arcade-watcher/sc2-file-format-docs) (`casc-local-store.md`, `ngdp-casc.md`,
 > `encoding-table.md`, `blte.md`, `mndx-root.md`).
@@ -30,7 +29,7 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 | `casckit resolve` | ask the version server for the live build (pinned builds as fallback) | works |
 | `casckit install` | download the executable and the client's offline required file set into a new store | works |
 | `casckit update` | bring an install to another build, downloading only what it lacks | works |
-| `casckit overlay` | add new mod packages or replace shipped files (new root manifest, ENCODING entries, build config) | planned |
+| `casckit overlay` | add new mod packages or replace shipped files (new root manifest, ENCODING entries, build config) | works |
 | `casckit verify` | check a store against the client's format rules | works |
 | `casckit launch` | start the client the way the Battle.net app does (local launcher handshake; Windows only) | works |
 
@@ -92,6 +91,31 @@ game first: only on Windows does casckit notice that it is running.
 run the command again to go on. Data of the old build is not deleted, so the folder grows with every update.
 
 Installs of the Battle.net app are refused, and so are installs whose game data somebody has changed.
+
+### `casckit overlay`
+
+```
+$ casckit overlay "StarCraft II" my-files
+installed     5.0.17.98370
+replaced      mods/liberty.sc2mod/base.sc2data/GameData/UnitData.xml
+added         mods/my.sc2mod/base.sc2data/GameData/UnitData.xml
+added         mods/my.sc2mod/DocumentInfo
+to write      60.9 MB
+new mod       only maps and mods that depend on file:mods\my.sc2mod load it
+done; this install now works only offline
+```
+
+Copies the files of a folder into the game data of an install that casckit made. Each file must have its path in the game: one
+that the game has is replaced, every other one is added. New files must be inside a mod, as a folder: packed `.SC2Mod` files
+have to be unpacked. `--dry-run` only shows what would be added and replaced. Close the game first.
+
+- Each run starts from Blizzard's files and takes the place of the overlay of an earlier run. `--remove` goes back to
+  Blizzard's files, which are never changed.
+- An install with an overlay works only offline: Blizzard's servers end the session just after the login.
+- `casckit update` refuses such an install; remove the overlay first, and add it again after the update.
+- Each run with changed files takes about 61 MB more, for new copies of the game's file tables. It is not freed again.
+- Replacing files has been tested in the game with GameData XML and text files only. Files that Blizzard has encrypted, a part
+  of the Nova missions, cannot be replaced.
 
 ### `casckit verify`
 

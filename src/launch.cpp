@@ -185,6 +185,9 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
         err << "casckit: note: the program is from build " << client->build
             << ", because there is none of the installed build\n";
 
+    if (hasOverlay(*installed))
+        out << "overlay       this install works only offline" << std::endl;
+
     const auto memory = system->createMemory();
     const std::string problem =
         memory ? startClient(*client, *memory, *system, err) : memory.error();

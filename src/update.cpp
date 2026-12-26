@@ -82,27 +82,8 @@ std::expected<void, ResolveError> checkUnchanged(HttpClient& http, const Resolve
             ExitNetwork, "cannot tell whether the installed build is one of Blizzard's: " +
                              served.error().message});
     return badFolder("its game data was changed (build config " + installed.buildConfig +
-                     " is not one of Blizzard's), and an update would drop the changes");
-}
-
-std::expected<casc::RawStoreWriter, ResolveError> openStore(const fs::path& folder) {
-    casc::RawAppendError why = casc::RawAppendError::None;
-    auto writer = casc::RawStoreWriter::append(utf8(folder), {}, &why);
-    if (writer)
-        return std::move(*writer);
-    switch (why) {
-    case casc::RawAppendError::Damaged:
-        return std::unexpected(ResolveError{
-            ExitDamaged, "its game data is damaged; 'casckit verify' lists the problems. Install "
-                         "into a new folder"});
-    case casc::RawAppendError::InUse:
-        return badFolder("the game is running; close it first");
-    case casc::RawAppendError::Inaccessible:
-        return badFolder("its game data cannot be read or changed");
-    default:
-        return badFolder("its game data is in a state that casckit cannot add to; install into a "
-                         "new folder");
-    }
+                     " is not one of Blizzard's), and an update would drop the changes. If that is "
+                     "from 'casckit overlay', 'casckit overlay --remove' takes it out");
 }
 
 /// @return Whether anything had to be downloaded or written to the store.

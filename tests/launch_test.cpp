@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -142,6 +143,20 @@ TEST_CASE("launch starts the program of the installed build") {
     // The program can be from an older build than the game data.
     CHECK(startedBuild(302) == 301);
     CHECK(i.says("the program is from build 301"));
+}
+
+TEST_CASE("launch says that an install with an overlay works only offline") {
+    Install i;
+    CHECK(i.launch() == casckit::ExitOk);
+    CHECK(i.out.str().find("only offline") == std::string::npos);
+    std::ifstream in(i.folder / ".build.info", std::ios::binary);
+    std::string info{std::istreambuf_iterator<char>(in), {}};
+    in.close();
+    info.replace(info.find("0123456789abcdef"), 4, "ffff");
+    std::ofstream(i.folder / ".build.info", std::ios::binary) << info;
+    i.system = {};
+    CHECK(i.launch() == casckit::ExitOk);
+    CHECK(i.out.str().find("only offline") != std::string::npos);
 }
 
 TEST_CASE("launch refuses a folder without a whole install") {

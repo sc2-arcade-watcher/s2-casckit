@@ -19,6 +19,7 @@
 #include "http.h"
 #include "install.h"
 #include "launch.h"
+#include "overlay.h"
 #include "pins.h"
 #include "resolve.h"
 #include "update.h"
@@ -33,6 +34,7 @@ commands:
   install     download the client into a new folder
   update      bring an install to another build
   verify      check the game data of an install folder
+  overlay     add files to an install or replace some of its files
   launch      start the client in an install folder (Windows)
 
 'casckit <command> --help' lists a command's options.
@@ -101,6 +103,8 @@ int main(int argc, char** argv) {
     if (command == "verify")
         return casckit::runVerify({args.begin() + 1, args.end()}, errIsTerminal(), std::cout,
                                   std::cerr);
+    if (command == "overlay")
+        return casckit::runOverlay({args.begin() + 1, args.end()}, std::cout, std::cerr);
     if (command == "launch") {
         const auto system = casckit::windowsClientSystem();
         return casckit::runLaunch({args.begin() + 1, args.end()}, system.get(), std::cout,

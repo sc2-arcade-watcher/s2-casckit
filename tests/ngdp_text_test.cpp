@@ -66,3 +66,12 @@ TEST_CASE("ConfigText gives the input back byte for byte") {
          {"# c\n\nunknown-key = 1\nroot = aa\n", "root = aa", "a = b\r\n\n\n", "", "\n"})
         CHECK(ConfigText::parse(text).text() == text);
 }
+
+TEST_CASE("ConfigText::set changes one line and nothing else") {
+    ConfigText config = ConfigText::parse("# root = no\n\nroot = a\nsize = 1 2\nsize = 3\nlast =");
+    CHECK(config.set("root", "b c"));
+    CHECK_FALSE(config.set("size", "4"));
+    CHECK_FALSE(config.set("missing", "4"));
+    CHECK(config.set("last", "x"));
+    CHECK(config.text() == "# root = no\n\nroot = b c\nsize = 1 2\nsize = 3\nlast = x");
+}

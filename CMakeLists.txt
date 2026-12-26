@@ -55,10 +55,12 @@ add_library(casckit_core STATIC
     src/md5.cpp
     src/ngdp_text.cpp
     src/output.cpp
+    src/overlay.cpp
     src/pins.cpp
     src/required_set.cpp
     src/resolve.cpp
     src/store_fill.cpp
+    src/store_read.cpp
     src/update.cpp
     src/verify.cpp
 )
