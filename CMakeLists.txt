@@ -47,6 +47,7 @@ add_library(casckit_core STATIC
     src/blob_check.cpp
     src/build_files.cpp
     src/client_files.cpp
+    src/folder_lock.cpp
     src/http.cpp
     src/install.cpp
     src/install_folder.cpp

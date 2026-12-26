@@ -15,6 +15,7 @@
 #include <windows.h>
 #endif
 
+#include "folder_lock.h"
 #include "install_folder.h"
 #include "resolve.h"
 #include "store_fill.h"
@@ -165,6 +166,11 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
         err << "casckit: " << options->folder << ": " << problem << "\n";
         return ExitFolder;
     };
+    // Held until the command ends. By then the client has opened its game data, and a run that would
+    // change that sees that the client is running.
+    const auto lock = lockFolder(options->folder);
+    if (!lock)
+        return badFolder(lock.error());
     const auto installed = readInstalled(options->folder);
     if (!installed)
         return badFolder(installed.error());

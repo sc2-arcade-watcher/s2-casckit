@@ -5,6 +5,7 @@
 #include <whiteout/storages/casc/encoding_editor.h>
 #include <whiteout/storages/casc/store_verify.h>
 
+#include "folder_lock.h"
 #include "launch.h"
 #include "ngdp_text.h"
 #include "overlay.h"
@@ -386,6 +387,15 @@ TEST_CASE("overlay refuses an install that it cannot work with") {
             if (entry.path().extension() != ".idx")
                 fs::resize_file(entry.path(), 600);
         CHECK(i.overlay() == ExitDamaged);
+    }
+    SECTION("one that another casckit works on") {
+        const std::string before = i.info();
+        const auto lock = lockFolder(i.folder);
+        CHECK(i.overlay() == ExitFolder);
+        CHECK(i.says("another casckit"));
+        CHECK(i.overlay({"--remove"}) == ExitFolder);
+        CHECK(i.info() == before);
+        CHECK(i.overlay({i.files.string(), "--dry-run"}) == ExitOk);
     }
     SECTION("a full disk") {
         i.w.environment.space = [](const fs::path&) { return 1000; };

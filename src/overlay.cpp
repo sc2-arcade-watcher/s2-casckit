@@ -26,6 +26,7 @@
 #include <whiteout/storages/casc/mndx_catalog.h>
 
 #include "build_files.h"
+#include "folder_lock.h"
 #include "install_folder.h"
 #include "ngdp_text.h"
 #include "output.h"
@@ -399,6 +400,13 @@ std::expected<void, ResolveError> checkWritten(const fs::path& folder, const New
 std::expected<void, ResolveError> overlay(const OverlayOptions& options,
                                           const InstallEnvironment& environment,
                                           std::ostream& out) {
+    FolderLock lock;
+    if (!options.dryRun) {
+        auto taken = lockFolder(options.folder);
+        if (!taken)
+            return badFolder(taken.error());
+        lock = std::move(*taken);
+    }
     const auto installed = readInstalled(options.folder);
     if (!installed)
         return badFolder(installed.error());

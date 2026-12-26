@@ -11,6 +11,7 @@
 
 #include <whiteout/storages/casc/raw_store_writer.h>
 
+#include "folder_lock.h"
 #include "made_up_build.h"
 #include "update.h"
 #include "verify.h"
@@ -214,6 +215,18 @@ TEST_CASE("update refuses folders without an install of casckit") {
     INFO(w.err.str());
     CHECK(contains(w.err.str(), why));
     CHECK(w.fake.requests.empty());
+}
+
+TEST_CASE("update refuses an install that another casckit works on") {
+    Install i;
+    {
+        const auto lock = lockFolder(i.folder);
+        CHECK(i.update() == ExitFolder);
+        CHECK(contains(i.err.str(), "another casckit"));
+        CHECK(i.fake.requests.empty());
+    }
+    i.checkOld();
+    CHECK(i.update() == ExitOk);
 }
 
 TEST_CASE("update refuses changed game data") {

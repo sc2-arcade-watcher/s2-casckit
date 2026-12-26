@@ -13,6 +13,7 @@
 
 #include <whiteout/storages/casc/raw_store_writer.h>
 
+#include "folder_lock.h"
 #include "install.h"
 #include "made_up_build.h"
 
@@ -287,6 +288,16 @@ TEST_CASE("install goes on where it stopped") {
             CHECK(contains(w.err.str(), "build 300 with deDE texts and enUS voices"));
         }
         CHECK(w.fake.requests.empty());
+    }
+    SECTION("but not while another run is at it") {
+        stopAt(exe);
+        {
+            const auto lock = lockFolder(folder.path);
+            CHECK(w.run({target}) == ExitFolder);
+            CHECK(contains(w.err.str(), "another casckit"));
+            CHECK_FALSE(w.asked(exe));
+        }
+        finish({target});
     }
     SECTION("but not with damaged game data") {
         stopAt(exe);

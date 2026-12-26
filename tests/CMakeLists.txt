@@ -16,6 +16,7 @@ add_executable(casckit_tests
     blob_check_test.cpp
     build_files_test.cpp
     client_files_test.cpp
+    folder_lock_test.cpp
     http_test.cpp
     install_folder_test.cpp
     install_test.cpp

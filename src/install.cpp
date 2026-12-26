@@ -13,6 +13,7 @@
 
 #include "build_files.h"
 #include "client_files.h"
+#include "folder_lock.h"
 #include "install_folder.h"
 #include "output.h"
 #include "store_fill.h"
@@ -114,8 +115,21 @@ std::expected<std::optional<InstallMarker>, ResolveError> findMarker(
     return std::move(*marker);
 }
 
-/// Open the store of a run that did not finish. All of its data is read.
-std::expected<casc::RawStoreWriter, ResolveError> resumeStore(const fs::path& folder) {
+/// Lock @p folder for @p lock.
+/// @return An empty string, or why it is not locked.
+std::string takeLock(const fs::path& folder, FolderLock& lock) {
+    auto taken = lockFolder(folder);
+    if (!taken)
+        return taken.error();
+    lock = std::move(*taken);
+    return {};
+}
+
+/// Open the store of a run that did not finish, and lock its folder. All of its data is read.
+std::expected<casc::RawStoreWriter, ResolveError> resumeStore(const fs::path& folder,
+                                                              FolderLock& lock) {
+    if (const std::string problem = takeLock(folder, lock); !problem.empty())
+        return badFolder(problem);
     casc::RawResumeError why = casc::RawResumeError::None;
     auto writer = casc::RawStoreWriter::resume(utf8(folder), {}, casc::RawResumeDamage::Refuse,
                                                &why);
@@ -135,14 +149,18 @@ std::expected<casc::RawStoreWriter, ResolveError> resumeStore(const fs::path& fo
     }
 }
 
-/// Make @p folder a new store with its marker.
+/// Make @p folder a new store with its marker, and lock it. Until the marker is there, another run
+/// can do the same; one of them gets the lock.
 std::expected<casc::RawStoreWriter, ResolveError> createStore(const fs::path& folder,
-                                                              const InstallMarker& marker) {
+                                                              const InstallMarker& marker,
+                                                              FolderLock& lock) {
     if (const std::string problem = clearLeftovers(folder); !problem.empty())
         return badFolder(problem);
     auto writer = casc::RawStoreWriter::create(utf8(folder));
     if (!writer)
         return badFolder("cannot create the game data folder in it");
+    if (const std::string problem = takeLock(folder, lock); !problem.empty())
+        return badFolder(problem);
     if (const std::string problem = writeMarker(folder, marker); !problem.empty())
         return badFolder(problem);
     return std::move(*writer);
@@ -193,7 +211,9 @@ std::expected<void, ResolveError> installAll(HttpClient& http, const InstallOpti
         out << "reading what the earlier run downloaded" << std::endl;
     else if (const std::string problem = checkSpace(nullptr); !problem.empty())
         return badFolder(problem);
-    auto writer = resuming ? resumeStore(options.folder) : createStore(options.folder, **marker);
+    FolderLock lock;
+    auto writer = resuming ? resumeStore(options.folder, lock)
+                           : createStore(options.folder, **marker, lock);
     if (!writer)
         return std::unexpected(writer.error());
     if (resuming)

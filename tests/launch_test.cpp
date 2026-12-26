@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fixtures.h"
+#include "folder_lock.h"
 #include "install_folder.h"
 #include "launch.h"
 #include "resolve.h"
@@ -173,6 +174,17 @@ TEST_CASE("launch refuses a folder without a whole install") {
     SECTION("no Support64") { fs::remove_all(i.folder / "Support64"); }
     CHECK(i.launch() == casckit::ExitFolder);
     CHECK_FALSE(i.system.started);
+}
+
+TEST_CASE("launch waits for no other casckit") {
+    Install i;
+    {
+        const auto lock = casckit::lockFolder(i.folder);
+        CHECK(i.launch() == casckit::ExitFolder);
+        CHECK(i.says("another casckit"));
+        CHECK_FALSE(i.system.started);
+    }
+    CHECK(i.launch() == casckit::ExitOk);
 }
 
 TEST_CASE("launch says why the client does not run") {

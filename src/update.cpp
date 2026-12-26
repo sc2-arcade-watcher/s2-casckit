@@ -7,6 +7,8 @@
 #include <ostream>
 #include <utility>
 
+#include "folder_lock.h"
+
 namespace casckit {
 namespace {
 
@@ -91,6 +93,9 @@ std::expected<bool, ResolveError> update(HttpClient& http, const UpdateOptions& 
                                          const std::vector<PinList>& pins,
                                          const InstallEnvironment& environment, std::ostream& out,
                                          std::ostream& err) {
+    const auto lock = lockFolder(options.folder);
+    if (!lock)
+        return badFolder(lock.error());
     const auto installed = readInstalled(options.folder);
     if (!installed)
         return badFolder(installed.error());
