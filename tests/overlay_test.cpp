@@ -155,19 +155,19 @@ TEST_CASE("overlay replaces and adds files") {
     Install i;
     const std::string before = i.info();
     const std::string original = i.buildConfig();
-    // Another case than in the game.
-    i.put("Mods/a.sc2mod/Base.SC2Data/UNITS.xml", "stronger units");
+    // Another case than in the game. On Windows, folders that differ only in that are one.
+    i.put("mods/A.sc2mod/Base.SC2Data/UNITS.xml", "stronger units");
     i.put("mods/new.sc2mod/DocumentInfo", "about the mod");
     i.put("mods/new.sc2mod/base.sc2data/GameData/Unit.xml", "a new unit");
     i.put("mods/new.sc2mod/base.sc2data/copy.xml", "a new unit");
-    i.put("mods/a.sc2mod/base.sc2data/same.txt", "file7");
+    i.put("mods/A.sc2mod/Base.SC2Data/same.txt", "file7");
     const int code = i.overlay();
     INFO(i.w.out.str() << i.w.err.str());
     REQUIRE(code == ExitOk);
-    CHECK(i.says("replaced      Mods/a.sc2mod/Base.SC2Data/UNITS.xml\n"));
+    CHECK(i.says("replaced      mods/A.sc2mod/Base.SC2Data/UNITS.xml\n"));
     CHECK(i.says("added         mods/new.sc2mod/DocumentInfo\n"));
     CHECK(i.says("depend on file:mods\\new.sc2mod load it"));
-    CHECK_FALSE(i.says("file:mods\\a.sc2mod"));
+    CHECK_FALSE(i.says("file:mods\\A.sc2mod"));
     CHECK(i.says("only offline"));
     CHECK(i.verifies());
 
@@ -320,13 +320,6 @@ TEST_CASE("overlay refuses files that the game cannot have") {
         i.put("mods/packed.SC2Mod", "MPQ");
         reason = "have to be unpacked";
     }
-    SECTION("a path that is too long") {
-        std::string path = "mods/new.sc2mod";
-        for (int n = 0; n < 6; ++n)
-            path += "/" + std::string(50, 'a');
-        i.put(path, "x");
-        reason = "too long";
-    }
     SECTION("in place of an encrypted file") {
         i.put("mods/a.sc2mod/base.sc2data/file2", "x");
         reason = "is encrypted";
@@ -336,6 +329,13 @@ TEST_CASE("overlay refuses files that the game cannot have") {
         reason = "same content that is not installed";
     }
 #ifndef _WIN32
+    SECTION("a path that is too long") { // For Windows too, without a setting.
+        std::string path = "mods/new.sc2mod";
+        for (int n = 0; n < 6; ++n)
+            path += "/" + std::string(50, 'a');
+        i.put(path, "x");
+        reason = "too long";
+    }
     SECTION("the same path twice") {
         i.put("mods/new.sc2mod/A.xml", "x");
         i.put("mods/new.sc2mod/a.xml", "y");

@@ -296,7 +296,10 @@ TEST_CASE("install goes on where it stopped") {
         const fs::path data = folder.path / "SC2Data" / "data" / "data.000";
         const auto size = fs::file_size(data);
         std::fstream file(data, std::ios::binary | std::ios::in | std::ios::out);
-        file.seekp(static_cast<std::streamoff>(size / 2));
+        // In the content of a blob: one whose first bytes are damaged is only found at the end.
+        const std::size_t at = textOf(readFile(data)).find("units.xml");
+        REQUIRE(at != std::string::npos);
+        file.seekp(static_cast<std::streamoff>(at));
         file.write("damage", 6);
         file.close();
         CHECK(w.run({target}) == ExitDamaged);
