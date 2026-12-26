@@ -19,6 +19,8 @@ add_executable(casckit_tests
     http_test.cpp
     install_folder_test.cpp
     install_test.cpp
+    launch_test.cpp
+    launcher_ipc_test.cpp
     md5_test.cpp
     ngdp_text_test.cpp
     output_test.cpp

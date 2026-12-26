@@ -26,6 +26,7 @@ enum ExitCode : int {
     ExitFolder = 5,         ///< The install folder cannot be used.
     ExitDamaged = 6,        ///< The store is damaged.
     ExitNotChecked = 7,     ///< The store could not be read in full; no damage was found.
+    ExitNotStarted = 8,     ///< The client did not start, or ended at once.
 };
 
 struct ResolveOptions {

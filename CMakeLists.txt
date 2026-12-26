@@ -50,6 +50,8 @@ add_library(casckit_core STATIC
     src/http.cpp
     src/install.cpp
     src/install_folder.cpp
+    src/launch.cpp
+    src/launcher_ipc.cpp
     src/md5.cpp
     src/ngdp_text.cpp
     src/output.cpp

@@ -18,6 +18,7 @@
 
 #include "http.h"
 #include "install.h"
+#include "launch.h"
 #include "pins.h"
 #include "resolve.h"
 #include "update.h"
@@ -32,6 +33,7 @@ commands:
   install     download the client into a new folder
   update      bring an install to another build
   verify      check the game data of an install folder
+  launch      start the client in an install folder (Windows)
 
 'casckit <command> --help' lists a command's options.
 Unofficial; not affiliated with Blizzard Entertainment.
@@ -99,6 +101,11 @@ int main(int argc, char** argv) {
     if (command == "verify")
         return casckit::runVerify({args.begin() + 1, args.end()}, errIsTerminal(), std::cout,
                                   std::cerr);
+    if (command == "launch") {
+        const auto system = casckit::windowsClientSystem();
+        return casckit::runLaunch({args.begin() + 1, args.end()}, system.get(), std::cout,
+                                  std::cerr);
+    }
     std::cerr << "casckit: unknown command '" << command << "'\nTry 'casckit --help'.\n";
     return casckit::ExitUsage;
 }
