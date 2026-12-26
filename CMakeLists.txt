@@ -71,6 +71,10 @@ target_include_directories(casckit_core
 target_link_libraries(casckit_core PUBLIC whiteout_casc whiteout_core Threads::Threads)
 
 add_executable(casckit src/main.cpp)
+if(MSVC)
+    # Merged into the program: https://cmake.org/cmake/help/latest/release/3.4.html#other
+    target_sources(casckit PRIVATE src/casckit.manifest)
+endif()
 target_link_libraries(casckit PRIVATE casckit_core)
 target_compile_definitions(casckit PRIVATE CASCKIT_VERSION="${PROJECT_VERSION}")
 if(CASCKIT_STANDALONE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

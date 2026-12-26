@@ -39,3 +39,8 @@ target_compile_definitions(casckit_tests PRIVATE
     CASCKIT_TEST_ROOT="${PROJECT_SOURCE_DIR}/external/WhiteoutLib/tests/data/mndx/synthetic_mndx.mndx")
 casckit_warnings(casckit_tests)
 catch_discover_tests(casckit_tests)
+
+# A name that no code page of Windows has as a whole. The missing folder is named in the message.
+add_test(NAME "the program takes names in any script" COMMAND casckit verify "missing-Łódź-星际")
+set_tests_properties("the program takes names in any script" PROPERTIES
+    PASS_REGULAR_EXPRESSION "missing-Łódź-星际")

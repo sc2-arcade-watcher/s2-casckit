@@ -6,6 +6,14 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
 #include <io.h>
 #else
 #include <unistd.h>
@@ -51,6 +59,24 @@ bool errIsTerminal() {
 #endif
 }
 
+#ifdef _WIN32
+/// Lets the console show file names, which are UTF-8 here, and sets it back at the end.
+class ConsoleText {
+public:
+    // https://learn.microsoft.com/windows/console/setconsoleoutputcp
+    ConsoleText() : before_(GetConsoleOutputCP()) { SetConsoleOutputCP(CP_UTF8); }
+    ~ConsoleText() {
+        if (before_ != 0)
+            SetConsoleOutputCP(before_);
+    }
+    ConsoleText(const ConsoleText&) = delete;
+    ConsoleText& operator=(const ConsoleText&) = delete;
+
+private:
+    UINT before_; ///< 0 without a console.
+};
+#endif
+
 /// Whether downloads can work at all. Only a standalone build for Linux has to ask: it loads libcurl
 /// at run time, under these names. Without it, every server would seem to be down.
 bool canDownload() {
@@ -67,6 +93,9 @@ bool canDownload() {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    const ConsoleText consoleText;
+#endif
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     if (args.empty()) {
         std::cerr << kHelp;
