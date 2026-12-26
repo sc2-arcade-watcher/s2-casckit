@@ -172,7 +172,9 @@ ExitCode verifyFolder(const fs::path& folder, bool json, bool progress, std::ost
     std::error_code error;
     const fs::path store = folder / how.dataFolder;
     if (!fs::is_directory(store, error)) {
-        const bool absent = !error || fs::status(store).type() == fs::file_type::not_found;
+        std::error_code ignored;
+        const bool absent =
+            !error || fs::status(store, ignored).type() == fs::file_type::not_found;
         err << "casckit: " << folder << ": "
             << (absent ? "there is no " + how.dataFolder + " folder in it" : error.message())
             << "\n";

@@ -181,6 +181,16 @@ TEST_CASE("a folder without a store is not usable") {
     CHECK(out.str().empty());
 }
 
+#ifndef _WIN32
+TEST_CASE("a folder that cannot be reached is not usable") {
+    const std::string path(5000, 'a');
+    std::ostringstream out;
+    std::ostringstream err;
+    CHECK(runVerify({path}, false, out, err) == ExitFolder);
+    CHECK_FALSE(contains(err.str(), "there is no SC2Data"));
+}
+#endif
+
 TEST_CASE("what cannot be read is not called damaged") {
     const auto unreadable = reportWith({{Kind::Unreadable, "SC2Data/data/data.000", "denied"}});
     CHECK(verdict(unreadable) == ExitNotChecked);

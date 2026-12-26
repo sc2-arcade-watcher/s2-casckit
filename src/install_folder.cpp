@@ -245,7 +245,8 @@ std::expected<FolderKind, std::string> inspectFolder(const fs::path& folder) {
         return unreadable(error);
 
     if (finished)
-        return std::unexpected("it holds a finished install");
+        return std::unexpected("it holds a finished install; 'casckit verify' checks it, and "
+                               "'casckit update' brings it to another build");
     if (marker)
         return FolderKind::Unfinished;
     if (programs && !other && !store && !temporary)
