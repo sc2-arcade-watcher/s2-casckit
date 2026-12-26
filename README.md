@@ -157,11 +157,11 @@ Only the Windows program can do this. Starting the real client inside Wine has n
 
 Starts a match on that map against one computer opponent, without a login; the command ends when the match runs. Levels go
 from 1, very easy, to 10; 8 and more cheat. The map must be one `.SC2Map` file, not a folder. It can use mods that were added
-with `casckit overlay`.
+with `casckit overlay`. If the client says that dependencies "are no longer available", such a mod is not in the install.
 
 - It uses the client's own interface for programs, which Blizzard has [published](https://github.com/Blizzard/s2client-proto)
   and which only programs on the same computer can reach. It stays open while the client runs.
-- The window can stay black after a match, instead of the score screen: close it with its X.
+- The screen can stay black after a match, instead of the score screen: close the client with Alt+F4.
 - Do not use Restart in the menu of the game, which crashes the client. Run the command again.
 - The menus, the campaign, lobbies of custom games and everything online are not reached this way.
 

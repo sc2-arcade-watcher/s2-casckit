@@ -321,8 +321,8 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
             return started.error().code;
         }
         out << "started\n"
-               "If the window stays black after the match, close it with its X. Do not use Restart\n"
-               "in the menu of the game, which crashes the client; run this command again."
+               "If the screen stays black after the match, close the client with Alt+F4. Do not use\n"
+               "Restart in the menu of the game, which crashes the client; run this command again."
             << std::endl;
         return ExitOk;
     }
