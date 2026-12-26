@@ -114,8 +114,8 @@ have to be unpacked. `--dry-run` only shows what would be added and replaced. Cl
 - An install with an overlay works only offline: Blizzard's servers end the session just after the login.
 - `casckit update` refuses such an install; remove the overlay first, and add it again after the update.
 - Each run with changed files takes about 61 MB more, for new copies of the game's file tables. It is not freed again.
-- Replacing files has been tested in the game with GameData XML and text files only. Files that Blizzard has encrypted, a part
-  of the Nova missions, cannot be replaced.
+- Replacing files has been tested in the game with GameData XML, game texts, and textures of the same size and format as the
+  original. Files that Blizzard has encrypted, a part of the Nova missions, cannot be replaced.
 
 ### `casckit verify`
 
