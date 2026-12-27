@@ -309,18 +309,23 @@ std::expected<Body, ResolveError> BuildFiles::fetchManifest(const ConfigText& bu
     return content;
 }
 
+std::expected<std::vector<ClientFile>, ResolveError> readClientFileList(
+    std::span<const std::uint8_t> manifest) {
+    const auto opened = casc::InstallManifest::open(manifest);
+    if (!opened)
+        return unusable("the install manifest has an unknown format");
+    auto list = selectClientFiles(*opened);
+    if (!list)
+        return unusable(list.error());
+    return std::move(*list);
+}
+
 std::expected<std::vector<ClientFile>, ResolveError> fetchClientFileList(
     BuildFiles& files, const ConfigText& buildConfig) {
     const auto content = files.fetchManifest(buildConfig, "install");
     if (!content)
         return std::unexpected(content.error());
-    const auto manifest = casc::InstallManifest::open(*content);
-    if (!manifest)
-        return unusable("the install manifest has an unknown format");
-    auto list = selectClientFiles(*manifest);
-    if (!list)
-        return unusable(list.error());
-    return std::move(*list);
+    return readClientFileList(*content);
 }
 
 std::expected<WantedBlobs, ResolveError> blobsOf(const BuildFiles& files,

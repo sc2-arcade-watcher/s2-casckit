@@ -117,7 +117,11 @@ private:
     whiteout::storages::casc::EncodingEditor encoding_;
 };
 
-/// The program files that the build's install manifest lists.
+/// The program files that an install manifest lists.
+std::expected<std::vector<ClientFile>, ResolveError> readClientFileList(
+    std::span<const std::uint8_t> manifest);
+
+/// Download the build's install manifest and read it.
 std::expected<std::vector<ClientFile>, ResolveError> fetchClientFileList(
     BuildFiles& files, const ConfigText& buildConfig);
 

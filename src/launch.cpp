@@ -225,6 +225,7 @@ std::expected<ClientProgram, std::string> findClient(const fs::path& folder,
     if (!installed)
         return std::unexpected("its .build.info has an unknown version");
 
+    const std::string getBack = "; 'casckit update' downloads missing program files again";
     std::error_code error;
     const fs::path root = fs::absolute(folder, error);
     if (error)
@@ -232,7 +233,7 @@ std::expected<ClientProgram, std::string> findClient(const fs::path& folder,
     ClientProgram client;
     client.workingFolder = root / "Support64";
     if (!fs::is_directory(client.workingFolder, error))
-        return std::unexpected("it has no Support64 folder");
+        return std::unexpected("it has no Support64 folder" + getBack);
 
     // Left from other builds, or newer than the installed one after an update to an older build.
     fs::directory_iterator entry(root / "Versions", error);
@@ -249,10 +250,11 @@ std::expected<ClientProgram, std::string> findClient(const fs::path& folder,
             client.program = program;
         }
     }
-    if (error)
+    if (error && error != std::errc::no_such_file_or_directory)
         return std::unexpected("cannot read its Versions folder: " + error.message());
     if (client.program.empty())
-        return std::unexpected("it has no SC2_x64.exe for build " + std::to_string(*installed));
+        return std::unexpected("it has no SC2_x64.exe for build " + std::to_string(*installed) +
+                               getBack);
     return client;
 }
 

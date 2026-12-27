@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "update.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <optional>
@@ -8,6 +9,7 @@
 #include <utility>
 
 #include "folder_lock.h"
+#include "store_read.h"
 
 namespace casckit {
 namespace {
@@ -23,6 +25,9 @@ do not start it before the update is done.
 
 If it is interrupted, the install still has its old build. Run the command again
 to go on.
+
+If the install already has that build, its program files are checked, and those
+that are missing or damaged are downloaded again. Game data is not repaired.
 
   --build <n>         this build instead of the live one, also an older one; it
                       must be live or pinned
@@ -88,11 +93,74 @@ std::expected<void, ResolveError> checkUnchanged(HttpClient& http, const Resolve
                      "from 'casckit overlay', 'casckit overlay --remove' takes it out");
 }
 
-/// @return Whether anything had to be downloaded or written to the store.
-std::expected<bool, ResolveError> update(HttpClient& http, const UpdateOptions& options,
-                                         const std::vector<PinList>& pins,
-                                         const InstallEnvironment& environment, std::ostream& out,
-                                         std::ostream& err) {
+/// The program files of the installed build, from the install manifest in the store.
+std::expected<std::vector<ClientFile>, ResolveError> installedPrograms(
+    const fs::path& folder, const ConfigText& buildConfig) {
+    const auto keys = buildConfig.words("install");
+    const auto cKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[0]);
+    const auto eKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
+    if (!cKey || !eKey)
+        return unusable("the build config has no usable 'install'");
+    const auto store = StoreReader::open(folder);
+    if (!store)
+        return std::unexpected(ResolveError{ExitDamaged, store.error()});
+    const auto blob = store->read(*eKey);
+    if (!blob)
+        return std::unexpected(
+            ResolveError{ExitDamaged, "cannot check the program files, because the install "
+                                      "manifest cannot be read: " +
+                                          blob.error() + "; 'casckit verify' lists the problems"});
+    const auto content = decodeBlob("install manifest", *cKey, *blob);
+    if (!content)
+        return std::unexpected(content.error());
+    return readClientFileList(*content);
+}
+
+/// Download the program files of the installed build that are missing or damaged. The store does
+/// not have them, and is not changed.
+/// @return Whether there were any.
+std::expected<bool, ResolveError> repairPrograms(HttpClient& http, const ResolvedBuild& build,
+                                                 const fs::path& folder,
+                                                 const InstallEnvironment& environment,
+                                                 std::ostream& out) {
+    auto programs = installedPrograms(folder, build.buildText);
+    if (!programs)
+        return std::unexpected(programs.error());
+    const std::size_t total = programs->size();
+    std::erase_if(*programs,
+                  [&](const ClientFile& file) { return hasClientFile(folder, file); });
+    if (programs->empty())
+        return false;
+    out << "checked       " << total << " program files, " << programs->size()
+        << " missing or damaged" << std::endl;
+
+    std::uint64_t space = kSpareSpace;
+    for (const ClientFile& file : *programs)
+        space += file.size;
+    if (const std::string problem = spaceProblem(folder, space, environment.space);
+        !problem.empty())
+        return badFolder(problem);
+    const auto files = BuildFiles::open(http, build);
+    if (!files)
+        return std::unexpected(files.error());
+    if (const auto staged = stageClientFiles(http, *files, *programs, folder, out); !staged)
+        return std::unexpected(staged.error());
+    if (const auto placed = placeClientFiles(*programs, folder); !placed)
+        return std::unexpected(placed.error());
+    return true;
+}
+
+enum class Updated {
+    Nothing,
+    Programs, ///< Of the installed build; the store is as it was.
+    Store,
+};
+
+/// @return What had to be changed.
+std::expected<Updated, ResolveError> update(HttpClient& http, const UpdateOptions& options,
+                                            const std::vector<PinList>& pins,
+                                            const InstallEnvironment& environment, std::ostream& out,
+                                            std::ostream& err) {
     const auto lock = lockFolder(options.folder);
     if (!lock)
         return badFolder(lock.error());
@@ -122,7 +190,10 @@ std::expected<bool, ResolveError> update(HttpClient& http, const UpdateOptions& 
                 return badFolder(problem);
             out << "finished the update of an earlier run" << std::endl;
         }
-        return false;
+        const auto repaired = repairPrograms(http, *target, options.folder, environment, out);
+        if (!repaired)
+            return std::unexpected(repaired.error());
+        return *repaired ? Updated::Programs : Updated::Nothing;
     }
     if (const auto unchanged = checkUnchanged(http, options.build, *installed, pins); !unchanged)
         return std::unexpected(unchanged.error());
@@ -156,7 +227,7 @@ std::expected<bool, ResolveError> update(HttpClient& http, const UpdateOptions& 
     if (const std::string problem = writeMarker(options.folder, marker); !problem.empty())
         return badFolder(problem + "\nThe new build is installed. Run the same command again to "
                                    "finish");
-    return true;
+    return Updated::Store;
 }
 
 } // namespace
@@ -207,11 +278,11 @@ int runUpdate(const std::vector<std::string_view>& args, HttpClient& http,
     const auto updated = update(http, *options, pins, environment, out, err);
     if (!updated)
         return report(updated.error(), options->folder, err);
-    if (!*updated) {
+    if (*updated == Updated::Nothing) {
         out << "already installed" << std::endl;
         return ExitOk;
     }
-    if (options->verify)
+    if (options->verify && *updated == Updated::Store)
         if (const ExitCode code = verifyAtEnd(options->folder, environment, out, err);
             code != ExitOk)
             return code;

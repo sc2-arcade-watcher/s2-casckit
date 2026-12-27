@@ -13,6 +13,7 @@
 
 #include "folder_lock.h"
 #include "made_up_build.h"
+#include "ngdp_text.h"
 #include "update.h"
 #include "verify.h"
 
@@ -69,6 +70,22 @@ struct Install : World {
         const int code = runVerify({folder}, false, report, report);
         INFO(report.str());
         CHECK(code == ExitOk);
+    }
+
+    /// Change a byte of the install manifest of build 300 in the store.
+    void damageManifest() const {
+        const Pin& pin = *pins[0].find(300);
+        const auto config = ConfigText::parse(
+            textOf(readFile(fs::path(folder) / "SC2Data" / "config" / pin.buildConfig.substr(0, 2) /
+                            pin.buildConfig.substr(2, 2) / pin.buildConfig)));
+        const Key eKey = *keyFromHex(config.words("install")[1]);
+        // In a data file the header of a blob begins with its reversed key, and takes 30 bytes.
+        const std::string reversed(eKey.rbegin(), eKey.rend());
+        std::string data = read("SC2Data/data/data.000");
+        const std::size_t at = data.find(reversed);
+        REQUIRE(at != std::string::npos);
+        data[at + 30 + 20] ^= 1;
+        write("SC2Data/data/data.000", data);
     }
 
     /// Whether anything was asked for that is not an index or a config.
@@ -145,6 +162,90 @@ TEST_CASE("update has nothing to do for the installed build") {
     CHECK(w.read(".build.info") == info);
 }
 
+TEST_CASE("update brings back the program files of the installed build") {
+    Install w;
+    w.setLive(300);
+    const std::string info = w.read(".build.info");
+    const auto dataTime = fs::last_write_time(fs::path(w.folder) / "SC2Data/data/data.000");
+    fs::remove(fs::path(w.folder) / kExePath);
+    w.write("Support64/a.dll", "library A"); // The size is right.
+    w.write("Support64/mine.txt", "a file of the user");
+    const int code = w.update();
+    INFO(w.out.str() << w.err.str());
+    REQUIRE(code == ExitOk);
+    CHECK(contains(w.out.str(), "4 program files, 2 missing or damaged"));
+    CHECK(contains(w.out.str(), "\ndone\n"));
+    CHECK_FALSE(contains(w.out.str(), "already installed"));
+    CHECK_FALSE(contains(w.out.str(), "reading all game data"));
+    CHECK(w.asked(World::blobUrl(w.eKeyOf["the program"])));
+    CHECK_FALSE(w.asked(World::blobUrl(w.eKeyOf["library b"])));
+    CHECK_FALSE(w.asked(World::blobUrl(w.eKeyOf["file0"])));
+    CHECK(w.read("Support64/mine.txt") == "a file of the user");
+    CHECK(w.read(".build.info") == info);
+    CHECK(fs::last_write_time(fs::path(w.folder) / "SC2Data/data/data.000") == dataTime);
+    w.checkOld();
+
+    w.fake.requests.clear();
+    REQUIRE(w.update() == ExitOk);
+    CHECK(contains(w.out.str(), "already installed"));
+    CHECK_FALSE(w.askedForData());
+}
+
+TEST_CASE("update brings back whole folders of program files") {
+    Install w;
+    w.setLive(300);
+    for (const std::string folder : {"Versions", "Support64", "Support"})
+        fs::remove_all(fs::path(w.folder) / folder);
+    REQUIRE(w.update() == ExitOk);
+    CHECK(w.read("Support/BlizzardBrowser/c.exe") == "browser");
+    w.checkOld();
+}
+
+TEST_CASE("update that cannot bring back a program file replaces none") {
+    Install w;
+    w.setLive(300);
+    fs::remove(fs::path(w.folder) / kExePath);
+    w.write("Support64/a.dll", "library A");
+    const auto checkUntouched = [&] {
+        CHECK_FALSE(fs::exists(fs::path(w.folder) / kExePath));
+        CHECK(w.read("Support64/a.dll") == "library A");
+        CHECK(w.read("Support64/b.dll") == "library b");
+        CHECK(w.has(300));
+    };
+    SECTION("because the server does not have it") {
+        const std::string address = World::blobUrl(w.eKeyOf["the program"]);
+        const auto kept = w.fake.answers.at(address);
+        w.fake.answers.erase(address);
+        CHECK(w.update() == ExitBuildNotUsable);
+        CHECK_FALSE(contains(w.out.str(), "done"));
+        checkUntouched();
+        w.fake.answers[address] = kept;
+    }
+    SECTION("because there is not enough space") {
+        w.environment.space = [](const fs::path&) -> std::expected<std::uint64_t, std::string> {
+            return std::uint64_t{1} << 30;
+        };
+        CHECK(w.update() == ExitFolder);
+        CHECK(contains(w.err.str(), "not enough free space"));
+        CHECK_FALSE(w.askedForData());
+        checkUntouched();
+        w.environment.space = freeSpace;
+    }
+    REQUIRE(w.update() == ExitOk);
+    w.checkOld();
+}
+
+TEST_CASE("update cannot check the program files of a damaged install") {
+    Install w;
+    w.setLive(300);
+    w.damageManifest();
+    CHECK(w.update() == ExitDamaged);
+    INFO(w.err.str());
+    CHECK(contains(w.err.str(), "install manifest"));
+    CHECK(contains(w.err.str(), "casckit verify"));
+    CHECK_FALSE(w.askedForData());
+}
+
 TEST_CASE("update finishes one that was stopped before its last step") {
     Install w;
     const std::string marker = w.read("casckit-install.txt");
@@ -155,6 +256,13 @@ TEST_CASE("update finishes one that was stopped before its last step") {
         REQUIRE(w.update() == ExitOk);
         CHECK(contains(w.out.str(), "finished the update of an earlier run"));
         CHECK_FALSE(w.askedForData());
+        CHECK(w.has(301));
+    }
+    SECTION("when a program file is missing as well") {
+        fs::remove(fs::path(w.folder) / w.newExe);
+        REQUIRE(w.update() == ExitOk);
+        CHECK(contains(w.out.str(), "finished the update of an earlier run"));
+        CHECK(w.read(w.newExe) == "the program of 301");
         CHECK(w.has(301));
     }
     SECTION("or another one") {

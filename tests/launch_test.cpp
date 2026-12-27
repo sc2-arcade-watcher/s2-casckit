@@ -218,11 +218,18 @@ TEST_CASE("launch refuses a folder without a whole install") {
         CHECK(i.launch() == casckit::ExitFolder);
         CHECK(i.says("not finished"));
     }
+    CHECK(i.launch() == casckit::ExitFolder);
+    CHECK_FALSE(i.system.started);
+}
+
+TEST_CASE("launch without the program files says how to get them back") {
+    Install i;
     SECTION("no program") { fs::remove(i.folder / "Versions/Base300/SC2_x64.exe"); }
     SECTION("only a newer program") { i.install(299); }
     SECTION("no Versions") { fs::remove_all(i.folder / "Versions"); }
     SECTION("no Support64") { fs::remove_all(i.folder / "Support64"); }
     CHECK(i.launch() == casckit::ExitFolder);
+    CHECK(i.says("casckit update"));
     CHECK_FALSE(i.system.started);
 }
 

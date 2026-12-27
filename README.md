@@ -90,6 +90,9 @@ game first: only on Windows does casckit notice that it is running.
 `.build.info`, which names the build, is replaced last. If the update is interrupted, the install still has its old build;
 run the command again to go on. Data of the old build is not deleted, so the folder grows with every update.
 
+If the install already has that build, its program files are checked, and those that are missing or damaged are downloaded
+again. Game data is not repaired; [`casckit verify`](#casckit-verify) checks it.
+
 Installs of the Battle.net app are refused, and so are installs whose game data somebody has changed.
 
 ### `casckit overlay`
