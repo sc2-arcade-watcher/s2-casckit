@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -124,6 +125,15 @@ std::expected<std::vector<ClientFile>, ResolveError> readClientFileList(
 /// Download the build's install manifest and read it.
 std::expected<std::vector<ClientFile>, ResolveError> fetchClientFileList(
     BuildFiles& files, const ConfigText& buildConfig);
+
+/// A build config that the install in @p folder has, if it matches its key.
+std::expected<ConfigText, ResolveError> readLocalConfig(const std::filesystem::path& folder,
+                                                        const std::string& key);
+
+/// The program files of a build that the install in @p folder has, from the install manifest in its
+/// store.
+std::expected<std::vector<ClientFile>, ResolveError> installedPrograms(
+    const std::filesystem::path& folder, const ConfigText& buildConfig);
 
 /// The blobs of the files of @p list.
 std::expected<WantedBlobs, ResolveError> blobsOf(const BuildFiles& files,

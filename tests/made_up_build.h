@@ -165,8 +165,9 @@ struct World {
         const std::string buildKey = md5Hex(bytesOf(build));
         fake.answers[url("config", cdnKey)] = {FakeHttp::ok(cdn)};
         fake.answers[url("config", buildKey)] = {FakeHttp::ok(build)};
-        const std::string exe = "Versions/Base" + std::to_string(number) + "/SC2_x64.exe";
-        const auto program = std::ranges::find(programs, exe, &InstallFile::path);
+        const auto program = std::ranges::find_if(programs, [](const InstallFile& file) {
+            return file.path.ends_with("/SC2_x64.exe");
+        });
         REQUIRE(program != programs.end());
         if (pins.empty())
             pins = {{"s2c", {}, {{"us", {"tpr/x", {kHost}}}}}};

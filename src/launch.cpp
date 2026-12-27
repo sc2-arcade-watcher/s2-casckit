@@ -22,8 +22,9 @@
 #include <winhttp.h>
 #endif
 
+#include "build_files.h"
+#include "client_files.h"
 #include "folder_lock.h"
-#include "install_folder.h"
 #include "resolve.h"
 #include "store_fill.h"
 
@@ -220,9 +221,9 @@ std::expected<LaunchOptions, std::string> parseLaunchArgs(
 }
 
 std::expected<ClientProgram, std::string> findClient(const fs::path& folder,
-                                                     const std::string& version) {
-    const auto installed = number(std::string_view(version).substr(version.rfind('.') + 1));
-    if (!installed)
+                                                     const InstalledBuild& installed) {
+    const std::string build = installed.version.substr(installed.version.rfind('.') + 1);
+    if (!number(build))
         return std::unexpected("its .build.info has an unknown version");
 
     const std::string getBack = "; 'casckit update' downloads missing program files again";
@@ -235,27 +236,19 @@ std::expected<ClientProgram, std::string> findClient(const fs::path& folder,
     if (!fs::is_directory(client.workingFolder, error))
         return std::unexpected("it has no Support64 folder" + getBack);
 
-    // Left from other builds, or newer than the installed one after an update to an older build.
-    fs::directory_iterator entry(root / "Versions", error);
-    for (; !error && entry != fs::directory_iterator(); entry.increment(error)) {
-        const std::string name = utf8(entry->path().filename());
-        if (!name.starts_with("Base"))
-            continue;
-        const auto build = number(std::string_view(name).substr(4));
-        const fs::path program = entry->path() / "SC2_x64.exe";
-        std::error_code ignored;
-        if (build && *build <= *installed && *build >= client.build &&
-            fs::is_regular_file(program, ignored)) {
-            client.build = *build;
-            client.program = program;
-        }
-    }
-    if (error && error != std::errc::no_such_file_or_directory)
-        return std::unexpected("cannot read its Versions folder: " + error.message());
-    if (client.program.empty())
-        return std::unexpected("it has no SC2_x64.exe for build " + std::to_string(*installed) +
-                               getBack);
-    return client;
+    client.program = root / "Versions" / ("Base" + build) / "SC2_x64.exe";
+    if (fs::is_regular_file(client.program, error))
+        return client;
+    // Some builds have their program in the folder of an older one, for example build 70326 in
+    // Base70154: https://github.com/Blizzard/s2client-proto/blob/master/buildinfo/versions.json
+    if (const auto config = readLocalConfig(folder, installed.buildConfig))
+        if (const auto programs = installedPrograms(folder, *config))
+            for (const ClientFile& file : *programs) {
+                client.program = clientFilePath(root, file);
+                if (isClientProgram(file) && fs::is_regular_file(client.program, error))
+                    return client;
+            }
+    return std::unexpected("it has no SC2_x64.exe for build " + build + getBack);
 }
 
 int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, std::ostream& out,
@@ -296,7 +289,7 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
     const auto installed = readInstalled(options->folder);
     if (!installed)
         return badFolder(installed.error());
-    auto client = findClient(options->folder, installed->version);
+    auto client = findClient(options->folder, *installed);
     if (!client)
         return badFolder(client.error());
     // Always both: without them the client chooses by itself.
@@ -309,9 +302,6 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
         << "program       " << utf8(client->program.lexically_relative(
                                    client->workingFolder.parent_path()))
         << std::endl;
-    if (!installed->version.ends_with("." + std::to_string(client->build)))
-        err << "casckit: note: the program is from build " << client->build
-            << ", because there is none of the installed build\n";
 
     if (hasOverlay(*installed))
         out << "overlay       this install works only offline" << std::endl;

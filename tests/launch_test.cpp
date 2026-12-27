@@ -12,6 +12,7 @@
 #include "folder_lock.h"
 #include "install_folder.h"
 #include "launch.h"
+#include "made_up_build.h"
 #include "resolve.h"
 
 namespace fs = std::filesystem;
@@ -181,19 +182,64 @@ TEST_CASE("launch starts the program of the installed build") {
     fs::create_directories(i.folder / "Versions/Base302");
     put(i.folder / "Versions/Base30x/SC2_x64.exe");
     put(i.folder / "Versions/Shared/SC2_x64.exe");
-    const auto startedBuild = [&](std::uint32_t installed) {
-        i.install(installed);
+    for (const std::uint32_t build : {300, 301}) {
+        i.install(build);
         i.system = {};
-        i.err.str("");
         CHECK(i.launch() == casckit::ExitOk);
-        return i.system.started ? i.system.started->build : 0;
-    };
-    CHECK(startedBuild(300) == 300);
-    CHECK(startedBuild(301) == 301);
+        REQUIRE(i.system.started);
+        CHECK(i.system.started->program == fs::absolute(i.folder) / "Versions" /
+                                               ("Base" + std::to_string(build)) / "SC2_x64.exe");
+    }
     CHECK(i.err.str().empty());
-    // The program can be from an older build than the game data.
-    CHECK(startedBuild(302) == 301);
-    CHECK(i.says("the program is from build 301"));
+}
+
+TEST_CASE("launch never starts the program of another build") {
+    Install i;
+    i.install(302);
+    std::vector<std::string> more;
+    SECTION("to the login screen") {}
+    SECTION("with a map") {
+        put(i.folder / "a.SC2Map");
+        more = {"--map", (i.folder / "a.SC2Map").string()};
+    }
+    CHECK(i.launch(more) == casckit::ExitFolder);
+    CHECK(i.says("no SC2_x64.exe for build 302"));
+    CHECK(i.says("casckit update"));
+    CHECK_FALSE(i.system.started);
+}
+
+TEST_CASE("launch finds a program whose folder has another number than the build") {
+    World w(kEnough);
+    std::erase_if(w.programs, [](const InstallFile& file) { return file.path == kExePath; });
+    const std::string path = "Versions/Base299/SC2_x64.exe";
+    w.addProgram(path, "the program of 301", World::Place::Loose);
+    w.addGameFile("mods/a.sc2mod/base.sc2data", "new in 301.xml", World::Place::Loose);
+    w.publish(301);
+    const TempFolder temporary;
+    const fs::path folder = temporary.path / "game";
+    const int code = w.run({folder.string(), "--build", "301", "--no-verify"});
+    INFO(w.out.str() << w.err.str());
+    REQUIRE(code == ExitOk);
+    // Left from an older build, and nearer to the number of the installed one.
+    put(folder / kExePath);
+
+    FakeSystem system;
+    const auto launch = [&] {
+        w.err.str("");
+        return runLaunch({folder.string()}, &system, w.out, w.err);
+    };
+    SECTION("as Blizzard's list says") {
+        CHECK(launch() == ExitOk);
+        INFO(w.err.str());
+        REQUIRE(system.started);
+        CHECK(system.started->program == fs::absolute(folder) / path);
+    }
+    SECTION("but not if it is missing") {
+        fs::remove(folder / path);
+        CHECK(launch() == ExitFolder);
+        CHECK(contains(w.err.str(), "casckit update"));
+        CHECK_FALSE(system.started);
+    }
 }
 
 TEST_CASE("launch says that an install with an overlay works only offline") {

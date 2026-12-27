@@ -30,6 +30,12 @@ struct ClientFile {
 std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
     const whiteout::storages::casc::InstallManifest& manifest);
 
+/// Whether @p file is the program that starts the 64-bit client.
+bool isClientProgram(const ClientFile& file);
+
+/// Where @p file belongs below @p root.
+std::filesystem::path clientFilePath(const std::filesystem::path& root, const ClientFile& file);
+
 /// Whether @p file is below @p root with the right content.
 bool hasClientFile(const std::filesystem::path& root, const ClientFile& file);
 

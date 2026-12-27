@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -13,6 +15,7 @@
 
 #include "blob_check.h"
 #include "ngdp_text.h"
+#include "store_read.h"
 
 namespace casckit {
 
@@ -323,6 +326,39 @@ std::expected<std::vector<ClientFile>, ResolveError> readClientFileList(
 std::expected<std::vector<ClientFile>, ResolveError> fetchClientFileList(
     BuildFiles& files, const ConfigText& buildConfig) {
     const auto content = files.fetchManifest(buildConfig, "install");
+    if (!content)
+        return std::unexpected(content.error());
+    return readClientFileList(*content);
+}
+
+std::expected<ConfigText, ResolveError> readLocalConfig(const std::filesystem::path& folder,
+                                                        const std::string& key) {
+    std::ifstream in(folder / "SC2Data" / "config" / key.substr(0, 2) / key.substr(2, 2) / key,
+                     std::ios::binary);
+    const Body text{std::istreambuf_iterator<char>(in), {}};
+    if (md5Hex(text) != key)
+        return std::unexpected(
+            ResolveError{ExitDamaged, "the build config " + key + " is missing or damaged"});
+    return ConfigText::parse(std::string(text.begin(), text.end()));
+}
+
+std::expected<std::vector<ClientFile>, ResolveError> installedPrograms(
+    const std::filesystem::path& folder, const ConfigText& buildConfig) {
+    const auto keys = buildConfig.words("install");
+    const auto cKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[0]);
+    const auto eKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
+    if (!cKey || !eKey)
+        return unusable("the build config has no usable 'install'");
+    const auto store = StoreReader::open(folder);
+    if (!store)
+        return std::unexpected(ResolveError{ExitDamaged, store.error()});
+    const auto blob = store->read(*eKey);
+    if (!blob)
+        return std::unexpected(
+            ResolveError{ExitDamaged, "cannot check the program files, because the install "
+                                      "manifest cannot be read: " +
+                                          blob.error() + "; 'casckit verify' lists the problems"});
+    const auto content = decodeBlob("install manifest", *cKey, *blob);
     if (!content)
         return std::unexpected(content.error());
     return readClientFileList(*content);

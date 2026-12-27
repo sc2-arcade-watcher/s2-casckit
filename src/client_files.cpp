@@ -38,16 +38,12 @@ bool isSafePath(std::string_view path) {
     }
 }
 
-fs::path pathBelow(const fs::path& root, const std::string& path) {
-    return root / fs::path(std::u8string(path.begin(), path.end()));
-}
-
 bool isContentOf(const ClientFile& file, std::span<const std::uint8_t> content) {
     return content.size() == file.size && md5(content) == file.cKey;
 }
 
 fs::path stagedPath(const fs::path& root, const ClientFile& file) {
-    fs::path path = pathBelow(root, file.path);
+    fs::path path = clientFilePath(root, file);
     path += ".part";
     return path;
 }
@@ -62,6 +58,15 @@ bool isFileAt(const fs::path& path, const ClientFile& file) {
 }
 
 } // namespace
+
+bool isClientProgram(const ClientFile& file) {
+    const std::string path = lower(file.path);
+    return path.starts_with("versions/") && path.ends_with("/sc2_x64.exe");
+}
+
+fs::path clientFilePath(const fs::path& root, const ClientFile& file) {
+    return root / fs::path(std::u8string(file.path.begin(), file.path.end()));
+}
 
 std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
     const whiteout::storages::casc::InstallManifest& manifest) {
@@ -87,8 +92,8 @@ std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
             continue;
         if (!isSafePath(path))
             return std::unexpected("the install manifest has an unsafe path: " + entry->name);
-        hasClient |= key.starts_with("versions/") && key.ends_with("/sc2_x64.exe");
         files.push_back({std::move(path), entry->cKey, entry->size});
+        hasClient |= isClientProgram(files.back());
     }
     if (!hasClient)
         return std::unexpected("the install manifest has no SC2_x64.exe");
@@ -96,7 +101,7 @@ std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
 }
 
 bool hasClientFile(const fs::path& root, const ClientFile& file) {
-    return isFileAt(pathBelow(root, file.path), file);
+    return isFileAt(clientFilePath(root, file), file);
 }
 
 bool hasStagedFile(const fs::path& root, const ClientFile& file) {
@@ -123,7 +128,7 @@ std::string stageClientFile(const fs::path& root, const ClientFile& file,
 
 std::string placeClientFile(const fs::path& root, const ClientFile& file) {
     std::error_code error;
-    fs::rename(stagedPath(root, file), pathBelow(root, file.path), error); // Replaces a file.
+    fs::rename(stagedPath(root, file), clientFilePath(root, file), error); // Replaces a file.
     return error ? file.path + ": cannot replace it: " + error.message() : "";
 }
 

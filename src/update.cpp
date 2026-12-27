@@ -9,7 +9,6 @@
 #include <utility>
 
 #include "folder_lock.h"
-#include "store_read.h"
 
 namespace casckit {
 namespace {
@@ -91,29 +90,6 @@ std::expected<void, ResolveError> checkUnchanged(HttpClient& http, const Resolve
     return badFolder("its game data was changed (build config " + installed.buildConfig +
                      " is not one of Blizzard's), and an update would drop the changes. If that is "
                      "from 'casckit overlay', 'casckit overlay --remove' takes it out");
-}
-
-/// The program files of the installed build, from the install manifest in the store.
-std::expected<std::vector<ClientFile>, ResolveError> installedPrograms(
-    const fs::path& folder, const ConfigText& buildConfig) {
-    const auto keys = buildConfig.words("install");
-    const auto cKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[0]);
-    const auto eKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
-    if (!cKey || !eKey)
-        return unusable("the build config has no usable 'install'");
-    const auto store = StoreReader::open(folder);
-    if (!store)
-        return std::unexpected(ResolveError{ExitDamaged, store.error()});
-    const auto blob = store->read(*eKey);
-    if (!blob)
-        return std::unexpected(
-            ResolveError{ExitDamaged, "cannot check the program files, because the install "
-                                      "manifest cannot be read: " +
-                                          blob.error() + "; 'casckit verify' lists the problems"});
-    const auto content = decodeBlob("install manifest", *cKey, *blob);
-    if (!content)
-        return std::unexpected(content.error());
-    return readClientFileList(*content);
 }
 
 /// Download the program files of the installed build that are missing or damaged. The store does

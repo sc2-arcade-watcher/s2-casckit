@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "game_api.h"
+#include "install_folder.h"
 #include "launcher_ipc.h"
 
 namespace casckit {
@@ -35,13 +36,12 @@ struct ClientProgram {
     std::filesystem::path program;       ///< Absolute.
     std::filesystem::path workingFolder; ///< Absolute.
     std::string arguments;               ///< ASCII, without the program.
-    std::uint32_t build = 0;             ///< From the name of its folder.
 };
 
-/// The program of the install in @p folder. Its folder is named after a build, which can be older
-/// than the installed one, @p version. The error is a message for the user.
+/// The program of the build that @p folder has, never one that is left from another build. The error
+/// is a message for the user.
 std::expected<ClientProgram, std::string> findClient(const std::filesystem::path& folder,
-                                                     const std::string& version);
+                                                     const InstalledBuild& installed);
 
 /// What launching needs from Windows. One object starts one client.
 class ClientSystem {

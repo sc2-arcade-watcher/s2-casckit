@@ -154,15 +154,11 @@ std::expected<Body, ResolveError> readManifest(const StoreReader& store, const s
 std::expected<Original, ResolveError> readOriginal(const fs::path& folder,
                                                    const StoreReader& store,
                                                    const std::string& buildConfig) {
-    const fs::path path = folder / "SC2Data" / "config" / buildConfig.substr(0, 2) /
-                          buildConfig.substr(2, 2) / buildConfig;
-    const auto text = readWhole(path);
-    if (!text || md5Hex(*text) != buildConfig)
-        return std::unexpected(damaged("the build config " + buildConfig +
-                                       " is missing or damaged"));
-    ConfigText config = ConfigText::parse(std::string(text->begin(), text->end()));
-    const auto keys = config.words("encoding");
-    const auto rootKeys = config.words("root");
+    auto config = readLocalConfig(folder, buildConfig);
+    if (!config)
+        return std::unexpected(config.error());
+    const auto keys = config->words("encoding");
+    const auto rootKeys = config->words("root");
     const auto encodingCKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[0]);
     const auto encodingEKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
     const auto rootCKey = rootKeys.empty() ? std::nullopt : keyFromHex(rootKeys.front());
@@ -185,7 +181,7 @@ std::expected<Original, ResolveError> readOriginal(const fs::path& folder,
     if (!catalog)
         return unusable("the root manifest has an unknown format");
     std::string rootSpec = encoding->eSpec(rootBlob->eSpec);
-    return Original{std::move(config), std::move(*encoding), std::move(*catalog),
+    return Original{std::move(*config), std::move(*encoding), std::move(*catalog),
                     std::move(rootSpec)};
 }
 
