@@ -3,7 +3,8 @@
 An unofficial command-line tool that installs the StarCraft II client as a local CASC store from Blizzard's public content
 delivery network, adds custom mods or replaces shipped files in that store, verifies it, and starts the client.
 
-> **Status: early development.** All commands below work. No release yet.
+> **Status: early development.** All commands below work. Packages for Windows and Linux are on the
+> [Releases page](https://github.com/sc2-arcade-watcher/s2-casckit/releases).
 > The format rules it relies on are published in
 > [sc2-file-format-docs](https://github.com/sc2-arcade-watcher/sc2-file-format-docs) (`casc-local-store.md`, `ngdp-casc.md`,
 > `encoding-table.md`, `blte.md`, `mndx-root.md`).
@@ -11,8 +12,8 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 ## What it is — and is not
 
 - **The China build.** casckit installs the client that Blizzard publishes for China (product `s2c`), in any of its languages,
-  not the global one. Logging in with it has not been tested with any account; an English client does not offer the China
-  region.
+  not the global one. Logging in with the unmodified client has not been tested with any account; an English client does not
+  offer the China region.
 - **Unofficial.** Not affiliated with, endorsed by or supported by Blizzard Entertainment. StarCraft and Battle.net are
   trademarks of Blizzard Entertainment, Inc.
 - **Ships no game files.** Every game file, the client executable included, is downloaded by its content hash from
@@ -152,7 +153,8 @@ Starts the client of an install that casckit made, without the Battle.net app an
 the login screen, see [above](#casckit-install). The command ends when the client has run for ten seconds; the client goes on.
 If the client does not start, the exit code is 8 and the reason is printed.
 
-Only the Windows program can do this. Starting the real client inside Wine has not been tested.
+Only the Windows program can do this. It needs a desktop session with graphics: started over SSH or from a service, the client
+ends at once. Starting the real client inside Wine has not been tested.
 
 ```
 > casckit launch "StarCraft II" --map "maps\My Map.SC2Map" --race zerg --level 5
