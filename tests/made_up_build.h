@@ -172,12 +172,22 @@ struct World {
                               {number, "5.0.0." + std::to_string(number), buildKey});
     }
 
+    /// Make the newest pinned build one of the global product instead.
+    void makeGlobal() {
+        pins.push_back({"s2", pins[0].cdnConfig, {pins[0].builds.front()}, pins[0].cdns});
+        pins[0].builds.erase(pins[0].builds.begin());
+    }
+
     /// Let the version server name pinned build @p number as the live one.
-    void setLive(std::uint32_t number) {
-        const Pin& pin = *pins[0].find(number);
-        fake.answers["https://us.version.battle.net/v2/products/s2c/versions"] = {FakeHttp::ok(
+    void setLive(std::uint32_t number, bool global = false) {
+        const Pin& pin = *pins[global ? 1 : 0].find(number);
+        const std::string product = global ? "s2" : "s2c";
+        const std::string region = global ? "us" : "cn";
+        const std::string address =
+            "https://us.version.battle.net/v2/products/" + product + "/versions";
+        fake.answers[address] = {FakeHttp::ok(
             "Region!STRING:0|BuildConfig!HEX:16|CDNConfig!HEX:16|BuildId!DEC:4|"
-            "VersionsName!String:0\ncn|" +
+            "VersionsName!String:0\n" + region + "|" +
             pin.buildConfig + "|" + pins[0].cdnConfig + "|" + std::to_string(number) + "|" +
             pin.version + "\n")};
     }

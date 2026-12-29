@@ -24,6 +24,7 @@
 
 #include <whiteout/utils/simple_http_handler.h>
 
+#include "builds.h"
 #include "http.h"
 #include "install.h"
 #include "launch.h"
@@ -38,6 +39,7 @@ namespace {
 constexpr std::string_view kHelp = R"(usage: casckit <command> [options]
 
 commands:
+  builds      list the builds that can be installed
   resolve     print the build to install and where its files are
   install     download the client into a new folder
   update      bring an install to another build
@@ -110,7 +112,8 @@ int main(int argc, char** argv) {
         std::cout << "casckit " CASCKIT_VERSION "\n";
         return casckit::ExitOk;
     }
-    if (command == "resolve" || command == "install" || command == "update") {
+    if (command == "builds" || command == "resolve" || command == "install" ||
+        command == "update") {
         const bool help = std::ranges::any_of(
             args, [](std::string_view arg) { return arg == "--help" || arg == "-h"; });
         if (!help && !canDownload()) {
@@ -122,6 +125,8 @@ int main(int argc, char** argv) {
         whiteout::utils::SimpleHttpHandler handler(8);
         casckit::HttpClient http(handler);
         const std::vector<std::string_view> rest(args.begin() + 1, args.end());
+        if (command == "builds")
+            return casckit::runBuilds(rest, http, casckit::builtInPins(), std::cout, std::cerr);
         if (command == "resolve")
             return casckit::runResolve(rest, http, casckit::builtInPins(), std::cout, std::cerr);
         casckit::InstallEnvironment environment;

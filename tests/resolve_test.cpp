@@ -137,6 +137,17 @@ TEST_CASE("parseResolveArgs") {
     CHECK(none->versionRegion == "cn");
     CHECK(none->cdnRegion == "us");
     CHECK_FALSE(none->build);
+    CHECK_FALSE(none->productGiven);
+
+    // Each product is listed for its own region.
+    const auto global = parseResolveArgs({"--product", "s2"});
+    REQUIRE(global);
+    CHECK(global->productGiven);
+    CHECK(global->versionRegion == "us");
+    CHECK(parseResolveArgs({"--version-region", "eu", "--product", "s2"})->versionRegion == "eu");
+    const auto unknown = parseResolveArgs({"--product", "wow"});
+    REQUIRE_FALSE(unknown);
+    CHECK(contains(unknown.error(), "s2, s2t, s2c"));
 
     const auto all = parseResolveArgs({"--product", "s2", "--version-region", "eu", "--cdn-region",
                                        "kr", "--build", "98370", "--json", "--check-pin"});
@@ -306,6 +317,7 @@ TEST_CASE("an unknown CDN region is a usage error") {
 TEST_CASE("resolve prints text") {
     World w;
     CHECK(w.run({}) == ExitOk);
+    CHECK(contains(w.out.str(), "product       s2c (China)\n"));
     CHECK(contains(w.out.str(), "300"));
     CHECK(contains(w.out.str(), w.live.buildKey));
     CHECK(w.err.str().empty());

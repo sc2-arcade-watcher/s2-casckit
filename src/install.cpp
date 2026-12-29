@@ -16,6 +16,7 @@
 #include "folder_lock.h"
 #include "install_folder.h"
 #include "output.h"
+#include "product.h"
 #include "store_fill.h"
 
 namespace casckit {
@@ -44,7 +45,10 @@ with the same build and languages, and downloads only what is missing.
                           offline (nowhere, the default) or blizzard
   --text-locale <l>       language of texts, such as enUS (default: enUS)
   --asset-locale <l>      language of voices (default: enUS)
-  --build <n>             this build; it must be live or pinned
+  --product <p>           s2 (global), s2t (public test) or s2c (China, the
+                          default)
+  --build <n>             this build of the product instead of the live one;
+                          'casckit builds' lists them
   --cdn-region <r>        content servers to use: us, eu, kr, tw, cn (default: us)
   --help                  print this text
 
@@ -106,10 +110,12 @@ std::expected<std::optional<InstallMarker>, ResolveError> findMarker(
     if (!marker)
         return badFolder(marker.error());
     if ((options.build.build && *options.build.build != marker->build) ||
+        (options.build.productGiven && options.build.product != marker->product) ||
         (options.textLocaleGiven && options.locales.text != marker->textLocale) ||
         (options.assetLocaleGiven && options.locales.assets != marker->assetLocale))
         return badFolder("it has an unfinished install of build " + std::to_string(marker->build) +
-                         " with " + marker->textLocale + " texts and " + marker->assetLocale +
+                         " of " + productText(marker->product) + " with " + marker->textLocale +
+                         " texts and " + marker->assetLocale +
                          " voices, which cannot be changed; choose another folder, or leave out "
                          "the options that differ");
     return std::move(*marker);
@@ -166,7 +172,7 @@ std::expected<casc::RawStoreWriter, ResolveError> createStore(const fs::path& fo
     return std::move(*writer);
 }
 
-std::expected<void, ResolveError> installAll(HttpClient& http, const InstallOptions& options,
+std::expected<void, ResolveError> installAll(HttpClient& http, InstallOptions options,
                                              const std::vector<PinList>& pins,
                                              const InstallEnvironment& environment,
                                              std::ostream& out, std::ostream& err) {
@@ -174,6 +180,8 @@ std::expected<void, ResolveError> installAll(HttpClient& http, const InstallOpti
     if (!marker)
         return std::unexpected(marker.error());
     const bool resuming = marker->has_value();
+    if (resuming)
+        setProduct(options.build, (*marker)->product);
     const auto build =
         resuming ? reopenBuild(http, options.build,
                                {(*marker)->build, (*marker)->version, (*marker)->buildConfig,
@@ -189,14 +197,17 @@ std::expected<void, ResolveError> installAll(HttpClient& http, const InstallOpti
                                       "can use; try later, or leave out '--servers blizzard'"});
     if (!build->reason.empty())
         err << "casckit: using a pinned build: " << build->reason << "\n";
-    out << "build         " << build->version
+    out << "product       " << productText(build->product) << "\n"
+        << "build         " << build->version
         << (resuming      ? " (of the unfinished install)"
             : build->live ? " (live)"
                           : " (pinned)")
         << std::endl;
     if (!resuming)
-        *marker = InstallMarker{build->build,       build->version,       build->buildConfig,
-                                build->cdnConfig, options.locales.text, options.locales.assets};
+        *marker = InstallMarker{build->build,         build->version,
+                                build->buildConfig,   build->cdnConfig,
+                                options.locales.text, options.locales.assets,
+                                build->product};
     const Locales locales{(*marker)->textLocale, (*marker)->assetLocale};
 
     const auto newBuild = fetchNewBuild(http, *build, locales);
@@ -284,7 +295,7 @@ std::expected<InstallOptions, std::string> parseInstallArgs(
                                        std::string(args[i]) + "'");
             options.blizzardServers = args[i] == "blizzard";
             serversGiven = true;
-        } else if (name == "--build" || name == "--cdn-region") {
+        } else if (name == "--build" || name == "--product" || name == "--cdn-region") {
             forResolve.push_back(args[i]);
             if (i + 1 < args.size())
                 forResolve.push_back(args[++i]);
@@ -341,7 +352,8 @@ int runInstall(const std::vector<std::string_view>& args, HttpClient& http,
             return std::unexpected(build.error());
         if (!build->reason.empty())
             err << "casckit: using a pinned build: " << build->reason << "\n";
-        out << "build         " << build->version << (build->live ? " (live)" : " (pinned)")
+        out << "product       " << productText(build->product) << "\n"
+            << "build         " << build->version << (build->live ? " (live)" : " (pinned)")
             << std::endl;
         auto files = BuildFiles::open(http, *build);
         if (!files)

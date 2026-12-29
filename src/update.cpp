@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "folder_lock.h"
+#include "product.h"
 
 namespace casckit {
 namespace {
@@ -28,8 +29,10 @@ to go on.
 If the install already has that build, its program files are checked, and those
 that are missing or damaged are downloaded again. Game data is not repaired.
 
-  --build <n>         this build instead of the live one, also an older one; it
-                      must be live or pinned
+  --product <p>       change the install to s2 (global), s2t (public test) or
+                      s2c (China); without it the product stays
+  --build <n>         this build instead of the live one, also an older one;
+                      'casckit builds' lists them
   --no-verify         do not read all game data again at the end
   --cdn-region <r>    content servers to use: us, eu, kr, tw, cn (default: us)
   --help              print this text
@@ -64,6 +67,7 @@ std::expected<ResolvedBuild, ResolveError> findTarget(HttpClient& http,
                              "; to use the pinned build, add --build " +
                              std::to_string(target->build)});
     if (const auto build = buildOf(installed.version);
+        target->product == installed.marker.product &&
         target->buildConfig != installed.buildConfig && build && target->build < *build)
         return std::unexpected(ResolveError{
             ExitBuildNotUsable, "the live build " + target->version + " is older than the installed " +
@@ -133,7 +137,7 @@ enum class Updated {
 };
 
 /// @return What had to be changed.
-std::expected<Updated, ResolveError> update(HttpClient& http, const UpdateOptions& options,
+std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions options,
                                             const std::vector<PinList>& pins,
                                             const InstallEnvironment& environment, std::ostream& out,
                                             std::ostream& err) {
@@ -143,13 +147,17 @@ std::expected<Updated, ResolveError> update(HttpClient& http, const UpdateOption
     const auto installed = readInstalled(options.folder);
     if (!installed)
         return badFolder(installed.error());
-    out << "installed     " << installed->version << std::endl;
+    out << "installed     " << installed->version << " of "
+        << productText(installed->marker.product) << std::endl;
+    if (!options.build.productGiven)
+        setProduct(options.build, installed->marker.product);
     const auto target = findTarget(http, options.build, *installed, pins);
     if (!target)
         return std::unexpected(target.error());
     if (!target->reason.empty())
         err << "casckit: using a pinned build: " << target->reason << "\n";
-    out << "build         " << target->version << (target->live ? " (live)" : " (pinned)")
+    out << "product       " << productText(target->product) << "\n"
+        << "build         " << target->version << (target->live ? " (live)" : " (pinned)")
         << std::endl;
 
     // Early installs named an address that made the client's start slow.
@@ -161,7 +169,8 @@ std::expected<Updated, ResolveError> update(HttpClient& http, const UpdateOption
                          target->buildConfig,
                          target->cdnConfig,
                          installed->marker.textLocale,
-                         installed->marker.assetLocale};
+                         installed->marker.assetLocale,
+                         target->product};
     // The CDN config changes without a new build. Only a client that downloads needs the new one.
     if (target->buildConfig == installed->buildConfig &&
         (offline || target->cdnConfig == installed->cdnConfig)) {
@@ -221,7 +230,7 @@ std::expected<UpdateOptions, std::string> parseUpdateArgs(
             options.verify = false;
         } else if (name == "--help" || name == "-h") {
             options.help = true;
-        } else if (name == "--build" || name == "--cdn-region") {
+        } else if (name == "--build" || name == "--product" || name == "--cdn-region") {
             forResolve.push_back(args[i]);
             if (i + 1 < args.size())
                 forResolve.push_back(args[++i]);

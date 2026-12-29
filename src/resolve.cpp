@@ -10,6 +10,7 @@
 #include "md5.h"
 #include "ngdp_text.h"
 #include "output.h"
+#include "product.h"
 
 namespace casckit {
 namespace {
@@ -22,8 +23,10 @@ configs match their keys, otherwise the newest build pinned in this program.
 
   --build <n>             this build; it must be live or pinned
   --cdn-region <r>        content servers to use: us, eu, kr, tw, cn (default: us)
-  --version-region <r>    row of the version list to read (default: cn)
-  --product <p>           product code (default: s2c)
+  --product <p>           s2 (global), s2t (public test) or s2c (China, the
+                          default)
+  --version-region <r>    row of the version list to read (default: us, and cn
+                          for s2c)
   --check-pin             check instead that the configs and archives of the
                           pinned builds are still offered, and that the live
                           build is one of them
@@ -46,7 +49,7 @@ std::optional<std::uint32_t> parseBuild(std::string_view text) {
     return build;
 }
 
-/// Products and regions become part of a URL.
+/// Regions are looked up in tables.
 bool isName(std::string_view text) {
     return !text.empty() && text.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") ==
                                 std::string_view::npos;
@@ -64,35 +67,6 @@ std::expected<VersionTable, ResolveError> fetchTable(HttpClient& http, const std
         return std::unexpected(
             ResolveError{ExitNetwork, "version server: " + url + ": " + table.error()});
     return std::move(*table);
-}
-
-std::expected<BuildKeys, ResolveError> fetchLive(HttpClient& http, const ResolveOptions& options) {
-    const auto table = fetchTable(http, options.product, "versions");
-    if (!table)
-        return std::unexpected(table.error());
-    const auto fail = [](std::string message) {
-        return std::unexpected(ResolveError{ExitBuildNotUsable, "version server: " + message});
-    };
-    const auto row = table->findRow("Region", options.versionRegion);
-    if (!row)
-        return fail("no " + options.product + " build listed for region " + options.versionRegion);
-    const auto cell = [&](std::string_view column) {
-        return std::string(table->cell(*row, column).value_or(""));
-    };
-
-    BuildKeys keys;
-    keys.buildConfig = cell("BuildConfig");
-    keys.cdnConfig = cell("CDNConfig");
-    keys.version = cell("VersionsName");
-    if (!isHexKey(keys.buildConfig))
-        return fail("BuildConfig is not a key: '" + keys.buildConfig + "'");
-    if (!isHexKey(keys.cdnConfig))
-        return fail("CDNConfig is not a key: '" + keys.cdnConfig + "'");
-    const auto build = parseBuild(cell("BuildId"));
-    if (!build)
-        return fail("BuildId is not a number: '" + cell("BuildId") + "'");
-    keys.build = *build;
-    return keys;
 }
 
 /// The https servers of a `cdns` row. `Hosts` lists plain-http names, some of which have another
@@ -281,7 +255,8 @@ void printBuild(const ResolvedBuild& r, bool json, std::ostream& out, std::ostre
     }
     if (!r.reason.empty())
         err << "casckit: using a pinned build: " << r.reason << "\n";
-    out << "build         " << r.version << (r.live ? " (live)" : " (pinned)") << "\n"
+    out << "product       " << productText(r.product) << "\n"
+        << "build         " << r.version << (r.live ? " (live)" : " (pinned)") << "\n"
         << "build config  " << r.buildConfig << "\n"
         << "CDN config    " << r.cdnConfig << " (" << r.archives << " archives)\n";
     for (const std::string& server : r.cdn.servers)
@@ -344,6 +319,7 @@ ResolveError toError(const std::string& what, const FetchError& error) {
 std::expected<ResolveOptions, std::string> parseResolveArgs(
     const std::vector<std::string_view>& args) {
     ResolveOptions options;
+    std::optional<std::string> versionRegion;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string name(args[i]);
         if (name == "--json") {
@@ -363,16 +339,36 @@ std::expected<ResolveOptions, std::string> parseResolveArgs(
                     return std::unexpected("--build needs a build number, not '" + value + "'");
                 continue;
             }
+            if (name == "--product") {
+                if (!findProduct(value)) {
+                    std::string known;
+                    for (const Product& product : products())
+                        known.append(known.empty() ? "" : ", ").append(product.code);
+                    return std::unexpected("unknown product '" + value + "'; the products are " +
+                                           known);
+                }
+                setProduct(options, value);
+                options.productGiven = true;
+                continue;
+            }
             if (!isName(value))
                 return std::unexpected("unusable value for " + name + ": '" + value + "'");
-            (name == "--product"          ? options.product
-             : name == "--version-region" ? options.versionRegion
-                                          : options.cdnRegion) = value;
+            if (name == "--version-region")
+                versionRegion = value;
+            else
+                options.cdnRegion = value;
         } else {
             return std::unexpected("unknown argument '" + name + "'");
         }
     }
+    if (versionRegion)
+        options.versionRegion = *versionRegion;
     return options;
+}
+
+void setProduct(ResolveOptions& options, std::string_view code) {
+    options.product = code;
+    options.versionRegion = findProduct(code)->versionRegion;
 }
 
 std::vector<std::string> cdnUrls(const Cdn& cdn, std::string_view kind, std::string_view key,
@@ -384,6 +380,35 @@ std::vector<std::string> cdnUrls(const Cdn& cdn, std::string_view kind, std::str
     for (const std::string& server : cdn.servers)
         urls.push_back(server + tail);
     return urls;
+}
+
+std::expected<BuildKeys, ResolveError> fetchLive(HttpClient& http, const ResolveOptions& options) {
+    const auto table = fetchTable(http, options.product, "versions");
+    if (!table)
+        return std::unexpected(table.error());
+    const auto fail = [](std::string message) {
+        return std::unexpected(ResolveError{ExitBuildNotUsable, "version server: " + message});
+    };
+    const auto row = table->findRow("Region", options.versionRegion);
+    if (!row)
+        return fail("no " + options.product + " build listed for region " + options.versionRegion);
+    const auto cell = [&](std::string_view column) {
+        return std::string(table->cell(*row, column).value_or(""));
+    };
+
+    BuildKeys keys;
+    keys.buildConfig = cell("BuildConfig");
+    keys.cdnConfig = cell("CDNConfig");
+    keys.version = cell("VersionsName");
+    if (!isHexKey(keys.buildConfig))
+        return fail("BuildConfig is not a key: '" + keys.buildConfig + "'");
+    if (!isHexKey(keys.cdnConfig))
+        return fail("CDNConfig is not a key: '" + keys.cdnConfig + "'");
+    const auto build = parseBuild(cell("BuildId"));
+    if (!build)
+        return fail("BuildId is not a number: '" + cell("BuildId") + "'");
+    keys.build = *build;
+    return keys;
 }
 
 std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,

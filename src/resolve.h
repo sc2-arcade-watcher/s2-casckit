@@ -31,7 +31,8 @@ enum ExitCode : int {
 
 struct ResolveOptions {
     std::string product = "s2c";
-    std::string versionRegion = "cn"; ///< Row of `versions`. s2c is only listed for cn.
+    bool productGiven = false;        ///< Otherwise it is the default.
+    std::string versionRegion = "cn"; ///< Row of `versions`.
     std::string cdnRegion = "us";     ///< Row of `cdns`. All regions serve the same files.
     std::optional<std::uint32_t> build;
     bool json = false;
@@ -42,6 +43,9 @@ struct ResolveOptions {
 /// Parse what follows `casckit resolve`. The error is a message for the user.
 std::expected<ResolveOptions, std::string> parseResolveArgs(
     const std::vector<std::string_view>& args);
+
+/// Set the product, which must be a known one, and the region that has its current build.
+void setProduct(ResolveOptions& options, std::string_view code);
 
 /// What names one build: enough to download it again.
 struct BuildKeys {
@@ -72,6 +76,10 @@ struct ResolveError {
 
 /// @p what names the file or server that failed.
 ResolveError toError(const std::string& what, const FetchError& error);
+
+/// What the version server names as the live build of the product and region of @p options. Its
+/// configs are not checked.
+std::expected<BuildKeys, ResolveError> fetchLive(HttpClient& http, const ResolveOptions& options);
 
 /// The live build if the version server answers and both its configs match their keys, otherwise
 /// the newest pin (or the pin of @p options.build). A pin is opened with the live CDN config, or

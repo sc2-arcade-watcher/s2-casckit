@@ -46,6 +46,7 @@ add_library(casckit_core STATIC
     src/archive_index.cpp
     src/blob_check.cpp
     src/build_files.cpp
+    src/builds.cpp
     src/client_files.cpp
     src/folder_lock.cpp
     src/game_api.cpp
@@ -59,6 +60,7 @@ add_library(casckit_core STATIC
     src/output.cpp
     src/overlay.cpp
     src/pins.cpp
+    src/product.cpp
     src/required_set.cpp
     src/resolve.cpp
     src/store_fill.cpp

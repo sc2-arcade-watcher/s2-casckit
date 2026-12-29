@@ -15,6 +15,7 @@ add_executable(casckit_tests
     archive_index_test.cpp
     blob_check_test.cpp
     build_files_test.cpp
+    builds_test.cpp
     client_files_test.cpp
     folder_lock_test.cpp
     game_api_test.cpp
@@ -28,6 +29,7 @@ add_executable(casckit_tests
     output_test.cpp
     overlay_test.cpp
     pins_test.cpp
+    product_test.cpp
     required_set_test.cpp
     resolve_test.cpp
     store_read_test.cpp

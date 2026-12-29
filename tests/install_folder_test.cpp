@@ -213,6 +213,26 @@ TEST_CASE("a marker is read back as it was written") {
     CHECK(*read == marker);
 }
 
+TEST_CASE("a marker names the product, and one of an early install means China") {
+    const TempFolder folder;
+    InstallMarker global = marker;
+    global.product = "s2";
+    REQUIRE(casckit::writeMarker(folder.path, global) == "");
+    CHECK(casckit::readMarker(folder.path)->product == "s2");
+
+    std::string text = contentOf(folder.path / "casckit-install.txt");
+    const std::string line = "product = s2\n";
+    REQUIRE(text.find(line) != std::string::npos);
+    put(folder.path / "casckit-install.txt", text + line);
+    CHECK_FALSE(casckit::readMarker(folder.path));
+    text.erase(text.find(line), line.size());
+    put(folder.path / "casckit-install.txt", text + "product = wow\n");
+    CHECK_FALSE(casckit::readMarker(folder.path));
+    put(folder.path / "casckit-install.txt", text);
+    REQUIRE(casckit::readMarker(folder.path));
+    CHECK(casckit::readMarker(folder.path)->product == "s2c");
+}
+
 TEST_CASE("writeMarker refuses what could not be read back") {
     const TempFolder folder;
     InstallMarker bad = marker;

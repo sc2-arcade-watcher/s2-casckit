@@ -29,6 +29,8 @@ TEST_CASE("parseInstallArgs") {
     CHECK(options->build.cdnRegion == "eu");
     CHECK(options->textLocaleGiven);
     CHECK_FALSE(options->assetLocaleGiven);
+    CHECK(parseInstallArgs({"--dry-run", "--product", "s2"})->build.product == "s2");
+    CHECK_FALSE(parseInstallArgs({"--dry-run", "--product", "wow"}));
     CHECK(parseInstallArgs({"--dry-run"}));
     CHECK(parseInstallArgs({"folder"})->verify);
     CHECK_FALSE(parseInstallArgs({"folder", "--no-verify"})->verify);
@@ -189,6 +191,29 @@ TEST_CASE("install writes a whole store") {
     }
 }
 
+TEST_CASE("install --product takes the builds of that product, and goes on with it") {
+    World w(kEnough);
+    w.makeGlobal();
+    w.setLive(300, true);
+    CHECK(w.run({"--dry-run"}) != ExitOk); // China has none here.
+    REQUIRE(w.run({"--dry-run", "--product", "s2"}) == ExitOk);
+    CHECK(contains(w.out.str(), "product       s2 (global)\n"));
+    CHECK(contains(w.out.str(), "5.0.0.300 (live)"));
+
+    const TempFolder folder;
+    const std::string target = folder.path.string();
+    const std::string exe = World::blobUrl(w.eKeyOf["the program"]);
+    const auto answer = w.fake.answers[exe];
+    w.fake.answers.erase(exe);
+    CHECK(w.run({target, "--product", "s2"}) != ExitOk);
+    w.fake.answers[exe] = answer;
+    const int code = w.run({target});
+    INFO(w.out.str() << w.err.str());
+    REQUIRE(code == ExitOk);
+    CHECK(contains(w.out.str(), "product       s2 (global)\n"));
+    CHECK(contains(textOf(readFile(folder.path / "casckit-install.txt")), "product = s2\n"));
+}
+
 TEST_CASE("install without the check at the end") {
     World w(kEnough);
     const TempFolder folder;
@@ -283,9 +308,11 @@ TEST_CASE("install goes on where it stopped") {
         stopAt(exe);
         for (const Args& args : {Args{target, "--text-locale", "enUS"},
                                  Args{target, "--asset-locale", "deDE"},
-                                 Args{target, "--build", "299"}}) {
+                                 Args{target, "--build", "299"},
+                                 Args{target, "--product", "s2"}}) {
             CHECK(w.run(args) == ExitFolder);
-            CHECK(contains(w.err.str(), "build 300 with deDE texts and enUS voices"));
+            CHECK(contains(w.err.str(),
+                           "build 300 of s2c (China) with deDE texts and enUS voices"));
         }
         CHECK(w.fake.requests.empty());
     }

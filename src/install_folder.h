@@ -20,6 +20,7 @@ struct InstallMarker {
     std::string cdnConfig;   ///< Key.
     std::string textLocale;  ///< Four letters, such as "enUS".
     std::string assetLocale; ///< Four letters.
+    std::string product = "s2c"; ///< A known one. Early installs do not name it; they are all this.
 
     bool operator==(const InstallMarker&) const = default;
 };

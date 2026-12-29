@@ -22,6 +22,7 @@
 
 #include "ngdp_text.h"
 #include "output.h"
+#include "product.h"
 
 namespace casckit {
 
@@ -49,6 +50,7 @@ bool isLocale(std::string_view text) {
 
 std::string markerText(const InstallMarker& marker) {
     return "# casckit: the install in this folder. A later run goes on with this build.\n"
+           "product = " + marker.product + "\n" +
            "version = " + marker.version + "\n" +
            "build = " + std::to_string(marker.build) + "\n" +
            "build-config = " + marker.buildConfig + "\n" +
@@ -60,13 +62,17 @@ std::string markerText(const InstallMarker& marker) {
 std::expected<InstallMarker, std::string> parseMarker(std::string_view text) {
     const ConfigText config = ConfigText::parse(text);
     std::string problem;
-    // The value of @p key, which must be there once and pass @p isGood.
-    const auto field = [&](std::string_view key, const auto& isGood) -> std::string {
+    const auto countOf = [&](std::string_view key) {
         int count = 0;
         for (const auto part : std::views::split(text, '\n')) {
             const std::string_view line(part.begin(), part.end());
             count += ConfigText::parse(line).value(key) ? 1 : 0;
         }
+        return count;
+    };
+    // The value of @p key, which must be there once and pass @p isGood.
+    const auto field = [&](std::string_view key, const auto& isGood) -> std::string {
+        const int count = countOf(key);
         const std::string_view value = config.value(key).value_or("");
         if (problem.empty()) {
             if (count == 0)
@@ -80,6 +86,9 @@ std::expected<InstallMarker, std::string> parseMarker(std::string_view text) {
     };
 
     InstallMarker marker;
+    if (countOf("product") > 0)
+        marker.product =
+            field("product", [](std::string_view value) { return findProduct(value) != nullptr; });
     marker.version = field("version", isVersion);
     field("build", [&](std::string_view value) {
         const char* end = value.data() + value.size();

@@ -107,6 +107,7 @@ TEST_CASE("parseUpdateArgs") {
     CHECK(options->build.cdnRegion == "eu");
     CHECK_FALSE(options->verify);
     CHECK(parseUpdateArgs({"folder"})->verify);
+    CHECK(parseUpdateArgs({"folder", "--product", "s2"})->build.product == "s2");
     CHECK(parseUpdateArgs({"--help"})->help);
     const std::vector<Args> bad = {{}, {"a", "b"}, {"a", "--build"}, {"a", "--build", "x"},
                                    {"a", "--text-locale", "enUS"}, {"a", ""}};
@@ -150,6 +151,49 @@ TEST_CASE("update downloads only what is new, there and back") {
     REQUIRE(w.update() == ExitOk);
     CHECK(contains(w.out.str(), "result        ok"));
     CHECK(w.has(301));
+}
+
+TEST_CASE("update changes the product only if it is named, and then keeps it") {
+    Install w;
+    w.makeGlobal(); // 301. China still has 300.
+    w.setLive(301, true);
+    w.setLive(300);
+    const auto product = [&] { return readMarker(w.folder)->product; };
+    REQUIRE(w.update() == ExitOk);
+    CHECK(contains(w.out.str(), "already installed"));
+    CHECK(product() == "s2c");
+
+    REQUIRE(w.update({"--product", "s2", "--no-verify"}) == ExitOk);
+    CHECK(contains(w.out.str(), "installed     5.0.0.300 of s2c (China)\n"));
+    CHECK(contains(w.out.str(), "product       s2 (global)\n"));
+    CHECK(contains(w.read(".build.info"), "|5.0.0.301|"));
+    CHECK(product() == "s2");
+    REQUIRE(w.update() == ExitOk);
+    CHECK(contains(w.out.str(), "already installed"));
+    CHECK(product() == "s2");
+
+    // Its live build is older, but the user has asked for that product.
+    REQUIRE(w.update({"--product", "s2c", "--no-verify"}) == ExitOk);
+    CHECK(product() == "s2c");
+    CHECK(contains(w.read(".build.info"), "|5.0.0.300|"));
+}
+
+TEST_CASE("a stopped change of the product goes on with the same command") {
+    Install w;
+    w.makeGlobal();
+    w.setLive(301, true);
+    w.setLive(300);
+    const std::string exe = World::blobUrl(w.eKeyOf["the program of 301"]);
+    const auto answer = w.fake.answers[exe];
+    w.fake.answers.erase(exe);
+    CHECK(w.update({"--product", "s2"}) != ExitOk);
+    CHECK(readMarker(w.folder)->product == "s2c");
+    CHECK(contains(w.read(".build.info"), "|5.0.0.300|"));
+
+    w.fake.answers[exe] = answer;
+    REQUIRE(w.update({"--product", "s2"}) == ExitOk);
+    CHECK(contains(w.out.str(), "files there, 0.0 MB to download"));
+    CHECK(readMarker(w.folder)->product == "s2");
 }
 
 TEST_CASE("update has nothing to do for the installed build") {

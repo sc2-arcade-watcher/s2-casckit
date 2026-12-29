@@ -11,9 +11,9 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 
 ## What it is — and is not
 
-- **The China build.** casckit installs the client that Blizzard publishes for China (product `s2c`), in any of its languages,
-  not the global one. Logging in with the unmodified client has not been tested with any account; an English client does not
-  offer the China region.
+- **Three products.** casckit installs the client that Blizzard publishes for China (`s2c`, the default), the global one (`s2`)
+  or the one of the public test (`s2t`), each in any language. Logging in with the unmodified client has not been tested with
+  any of them; an English client of the China product does not offer the China region.
 - **Unofficial.** Not affiliated with, endorsed by or supported by Blizzard Entertainment. StarCraft and Battle.net are
   trademarks of Blizzard Entertainment, Inc.
 - **Ships no game files.** Every game file, the client executable included, is downloaded by its content hash from
@@ -27,6 +27,7 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 
 | Command | Does | Status |
 |---|---|---|
+| `casckit builds` | list the builds that can be installed, of all products | works |
 | `casckit resolve` | ask the version server for the live build (pinned builds as fallback) | works |
 | `casckit install` | download the executable and the client's offline required file set into a new store | works |
 | `casckit update` | bring an install to another build, downloading only what it lacks | works |
@@ -34,10 +35,25 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 | `casckit verify` | check a store against the client's format rules | works |
 | `casckit launch` | start the client the way the Battle.net app does, or directly into a map (Windows only) | works |
 
+### `casckit builds`
+
+```
+$ casckit builds --product s2t
+s2t (public test)
+  5.0.17.98274  live
+  5.0.16.97337
+  5.0.16.97172
+  ...
+```
+
+Lists the builds that `install` and `update` take with `--product` and `--build`: the live ones, and older ones that Blizzard
+still offered at the end of 2026. The oldest is 5.0.2.81102, from 2020. `--json` prints JSON.
+
 ### `casckit resolve`
 
 ```
 $ casckit resolve
+product       s2c (China)
 build         5.0.17.98370 (live)
 build config  bb10ee62e9cf3678dfa74233d5657757
 CDN config    de36748846d0782e2463277e452e8e1b (149 archives)
@@ -50,13 +66,11 @@ the live configs fail the check, the newest build listed in [`pins/sc2.json`](pi
 printed. `--check-pin` asks whether the listed builds are still offered. `--json` prints JSON, and `casckit resolve --help`
 lists the other options and the exit codes.
 
-Older builds can be named with `--build`, here and in `install` and `update`. The list has the builds that Blizzard still
-offered at the end of 2026.
-
 ### `casckit install`
 
 ```
 $ casckit install --dry-run
+product       s2c (China)
 build         5.0.17.98370 (live)
 locales       enUS texts, enUS voices
 game data     189678 files of 1100 packages, 26246.5 MB
@@ -66,7 +80,8 @@ to download   26562.8 MB
 
 `casckit install <folder>` downloads the client into a new or empty folder: the programs, that is `Versions`, `Support64` and
 `Support/BlizzardBrowser`, and the game data that the client needs to start offline, for one language of texts and one of
-voices (`--text-locale`, `--asset-locale`). `--dry-run` only shows what that is. At least 1 GiB must stay free.
+voices (`--text-locale`, `--asset-locale`). `--product s2` takes the global client instead of the one for China, and `--build`
+an older [build](#casckit-builds). `--dry-run` only shows what that is. At least 1 GiB must stay free.
 
 If it is interrupted, run it again with the same folder. It goes on with the same build and languages, which it keeps in
 `casckit-install.txt`, and downloads only what is missing. A finished install is never changed; `casckit update` does that.
@@ -88,7 +103,8 @@ added to such a folder later.
 ### `casckit update`
 
 `casckit update <folder>` brings an install that casckit made to the live build, or to the one named with `--build`, which
-can also be an older one. It downloads only what the install lacks; languages and `--servers` stay as they were. Close the
+can also be an older one. It downloads only what the install lacks; languages, product and `--servers` stay as they were.
+With `--product` it changes the product: most files are the same in all of them. Close the
 game first: only on Windows does casckit notice that it is running.
 
 `.build.info`, which names the build, is replaced last. If the update is interrupted, the install still has its old build;
