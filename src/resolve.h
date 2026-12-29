@@ -74,7 +74,8 @@ struct ResolveError {
 ResolveError toError(const std::string& what, const FetchError& error);
 
 /// The live build if the version server answers and both its configs match their keys, otherwise
-/// the newest pin (or the pin of @p options.build), whose configs must match too.
+/// the newest pin (or the pin of @p options.build). A pin is opened with the live CDN config, or
+/// with the listed one if that cannot be used.
 std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
                                                         const ResolveOptions& options,
                                                         const std::vector<PinList>& pins);

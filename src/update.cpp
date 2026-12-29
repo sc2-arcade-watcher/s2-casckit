@@ -152,14 +152,20 @@ std::expected<Updated, ResolveError> update(HttpClient& http, const UpdateOption
     out << "build         " << target->version << (target->live ? " (live)" : " (pinned)")
         << std::endl;
 
-    const InstallMarker marker{target->build,
-                               target->version,
-                               target->buildConfig,
-                               target->cdnConfig,
-                               installed->marker.textLocale,
-                               installed->marker.assetLocale};
+    // Early installs named an address that made the client's start slow.
+    const bool early = installed->servers.hosts == "127.0.0.1" &&
+                       installed->servers.servers == "http://127.0.0.1:9/";
+    const bool offline = early || installed->servers.hosts == offlineServers().hosts;
+    InstallMarker marker{target->build,
+                         target->version,
+                         target->buildConfig,
+                         target->cdnConfig,
+                         installed->marker.textLocale,
+                         installed->marker.assetLocale};
+    // The CDN config changes without a new build. Only a client that downloads needs the new one.
     if (target->buildConfig == installed->buildConfig &&
-        target->cdnConfig == installed->cdnConfig) {
+        (offline || target->cdnConfig == installed->cdnConfig)) {
+        marker.cdnConfig = installed->cdnConfig;
         if (marker != installed->marker) {
             // An update was stopped after its last change to the store.
             if (const std::string problem = writeMarker(options.folder, marker); !problem.empty())
@@ -187,10 +193,7 @@ std::expected<Updated, ResolveError> update(HttpClient& http, const UpdateOption
         !problem.empty())
         return badFolder(problem);
 
-    // An update does not change whether the client may download. Early installs named an address that
-    // made its start slow.
-    const bool early = installed->servers.hosts == "127.0.0.1" &&
-                       installed->servers.servers == "http://127.0.0.1:9/";
+    // An update does not change whether the client may download.
     const std::string buildInfo = buildInfoText(marker, target->cdn.path,
                                                 early ? offlineServers() : installed->servers);
     if (auto filled = fillStore(http, *newBuild, *target, buildInfo, *writer, options.folder,

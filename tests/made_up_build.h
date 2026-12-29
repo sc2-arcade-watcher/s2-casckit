@@ -165,16 +165,11 @@ struct World {
         const std::string buildKey = md5Hex(bytesOf(build));
         fake.answers[url("config", cdnKey)] = {FakeHttp::ok(cdn)};
         fake.answers[url("config", buildKey)] = {FakeHttp::ok(build)};
-        const auto program = std::ranges::find_if(programs, [](const InstallFile& file) {
-            return file.path.ends_with("/SC2_x64.exe");
-        });
-        REQUIRE(program != programs.end());
         if (pins.empty())
-            pins = {{"s2c", {}, {{"us", {"tpr/x", {kHost}}}}}};
-        const auto exeKey = std::ranges::find(encoding, program->cKey, &EncodingRow::cKey)->eKey;
+            pins = {{"s2c", {}, {}, {{"us", {"tpr/x", {kHost}}}}}};
+        pins[0].cdnConfig = cdnKey;
         pins[0].builds.insert(pins[0].builds.begin(),
-                              {number, "5.0.0." + std::to_string(number), buildKey, cdnKey,
-                               toHex(exeKey)});
+                              {number, "5.0.0." + std::to_string(number), buildKey});
     }
 
     /// Let the version server name pinned build @p number as the live one.
@@ -183,7 +178,7 @@ struct World {
         fake.answers["https://us.version.battle.net/v2/products/s2c/versions"] = {FakeHttp::ok(
             "Region!STRING:0|BuildConfig!HEX:16|CDNConfig!HEX:16|BuildId!DEC:4|"
             "VersionsName!String:0\ncn|" +
-            pin.buildConfig + "|" + pin.cdnConfig + "|" + std::to_string(number) + "|" +
+            pin.buildConfig + "|" + pins[0].cdnConfig + "|" + std::to_string(number) + "|" +
             pin.version + "\n")};
     }
 

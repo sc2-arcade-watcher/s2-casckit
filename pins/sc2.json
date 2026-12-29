@@ -1,0 +1,62 @@
+{
+  "cdn_config": "de36748846d0782e2463277e452e8e1b",
+  "products": [
+    {
+      "product": "s2",
+      "builds": [
+        { "build": 98745, "version": "5.0.17.98745", "build_config": "7a5f5cc89bdea88ce578d43e6834dd26" },
+        { "build": 98310, "version": "5.0.17.98310", "build_config": "1d231af579faf03e61a364722a3b87b4" },
+        { "build": 97563, "version": "5.0.16.97563", "build_config": "5bc8dcc1fade3a320c12936586b7c0ed" },
+        { "build": 97425, "version": "5.0.16.97425", "build_config": "b99e6a62684f31564da896ad8c4070cd" },
+        { "build": 97364, "version": "5.0.16.97364", "build_config": "2e257e413468e65da51630c5080a6168" },
+        { "build": 96883, "version": "5.0.15.96883", "build_config": "275c3e0594f089a29a5d7b1f470511a3" },
+        { "build": 96826, "version": "5.0.15.96826", "build_config": "206b2e51ad607a387fe4f0d01d83e0d9" },
+        { "build": 96592, "version": "5.0.15.96592", "build_config": "d2c74ce14b6a83d52ad4c16bb5a2aad8" },
+        { "build": 95841, "version": "5.0.15.95841", "build_config": "f48701eb2ef86e687658d3deb0fc1bc8" },
+        { "build": 95299, "version": "5.0.15.95299", "build_config": "0d8d6e87b27c38b4cc81efe5503a26e3" },
+        { "build": 94137, "version": "5.0.14.94137", "build_config": "05cce99544c8b80c07f6eb3250b957a9" },
+        { "build": 93333, "version": "5.0.14.93333", "build_config": "8453c2f1c98b955334c7284215429c36" },
+        { "build": 81102, "version": "5.0.2.81102", "build_config": "1e2a81539f1ade8a1efb53f789458f21" }
+      ]
+    },
+    {
+      "product": "s2t",
+      "builds": [
+        { "build": 98274, "version": "5.0.17.98274", "build_config": "2e88d7558e219f0e447706b7d6680434" },
+        { "build": 97337, "version": "5.0.16.97337", "build_config": "34434e87fb29db80711d5ce9ef370189" },
+        { "build": 97172, "version": "5.0.16.97172", "build_config": "e1e70421a9ead69996bbbb9b1154058b" },
+        { "build": 95162, "version": "5.0.15.95162", "build_config": "075e6fa90f62791b1cee75aad93e2763" },
+        { "build": 95122, "version": "5.0.15.95122", "build_config": "9fb888e509dd39826b048f894a3dbbc4" },
+        { "build": 94342, "version": "5.0.15.94342", "build_config": "b4b781a5dab0a0630e41bce1e0367e84" },
+        { "build": 93139, "version": "5.0.14.93139", "build_config": "9484442214795712fe3cee8683379401" },
+        { "build": 93053, "version": "5.0.14.93053", "build_config": "913c99a48b247af3c8804d89e4387147" },
+        { "build": 91959, "version": "5.0.13.91959", "build_config": "b451d54f53fd671b5e3323943d2ee272" },
+        { "build": 91046, "version": "5.0.12.91046", "build_config": "8739d3726f988173fdae77550f2bd186" }
+      ]
+    },
+    {
+      "product": "s2c",
+      "builds": [
+        { "build": 98370, "version": "5.0.17.98370", "build_config": "bb10ee62e9cf3678dfa74233d5657757" },
+        { "build": 98311, "version": "5.0.17.98311", "build_config": "b3fddb0b5d38ebaeb49cd98363f365f1" },
+        { "build": 97579, "version": "5.0.16.97579", "build_config": "0601979c3d36b9ea4d66a250191d8df5" },
+        { "build": 97426, "version": "5.0.16.97426", "build_config": "90f49f31eaacacd24de236915cbdd948" },
+        { "build": 97377, "version": "5.0.16.97377", "build_config": "f10c80904f9167a5ca46002da77a2bc3" },
+        { "build": 96999, "version": "5.0.15.96999", "build_config": "3539332fe160f82b16df6e56355dfc19" },
+        { "build": 96990, "version": "5.0.15.96990", "build_config": "4c624ef7c4145196d8a97dabe2b8fb5c" },
+        { "build": 96516, "version": "5.0.15.96516", "build_config": "994c5743236d6cf06b73242813df9146" },
+        { "build": 95740, "version": "5.0.15.95740", "build_config": "c9f9785e0af08b2c0b2b0be07db7516f" },
+        { "build": 95687, "version": "5.0.15.95687", "build_config": "5e3271d837ae4e4d1643554d3d04b9a9" },
+        { "build": 95621, "version": "5.0.15.95621", "build_config": "85b487b2007cdf89a8f5abc77cc1f3c6" },
+        { "build": 95556, "version": "5.0.15.95556", "build_config": "29f4cc46081ba3aafc486e2855d96bf8" }
+      ]
+    }
+  ],
+  "cdns": [
+    { "region": "us", "path": "tpr/sc2", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"] },
+    { "region": "eu", "path": "tpr/sc2", "servers": ["https://eu.cdn.blizzard.com", "https://level3.ssl.blizzard.com"] },
+    { "region": "cn", "path": "tpr/sc2", "servers": ["https://blzdist-s2.necdn.leihuo.netease.com"] },
+    { "region": "kr", "path": "tpr/sc2", "servers": ["https://blizzard.gcdn.cloudn.co.kr", "https://kr.cdn.blizzard.com", "https://level3.ssl.blizzard.com"] },
+    { "region": "tw", "path": "tpr/sc2", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"] }
+  ]
+}

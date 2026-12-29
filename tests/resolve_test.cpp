@@ -20,7 +20,6 @@ namespace {
 
 const std::string kVersions = "https://us.version.battle.net/v2/products/s2c/versions";
 const std::string kCdns = "https://us.version.battle.net/v2/products/s2c/cdns";
-const std::string kExe = "0123456789abcdef0123456789abcdef";
 
 std::string key(char c) {
     return std::string(32, c);
@@ -44,7 +43,8 @@ Build makeBuild(const std::string& name, const std::string& archives) {
             "archives = " + archives + "\n"};
 }
 
-/// A version server with build 300 live, and hosts that have builds 300, 200 and 100.
+/// A version server with build 300 live, and hosts that have builds 300, 200 and 100. The list has
+/// 200 and 100, with the CDN config of 200.
 struct World {
     Build live = makeBuild("B300", key('a') + " " + key('b') + " " + key('c'));
     Build pin200 = makeBuild("B200", key('a') + " " + key('b'));
@@ -69,21 +69,25 @@ struct World {
                 put(host, "config", b->cdnKey, "", b->cdnText);
             }
         for (const std::string host : {"one.test", "two.test"}) {
-            put(host, "data", kExe, "", "MZ");
             for (const char c : {'a', 'b', 'c'})
                 put(host, "data", key(c), ".index", "index");
         }
         const Cdn us{"tpr/x", {"https://one.test", "https://two.test"}};
         pins = {{"s2c",
-                 {{200, "5.0.0.200", pin200.buildKey, pin200.cdnKey, kExe},
-                  {100, "5.0.0.100", pin100.buildKey, pin100.cdnKey, kExe}},
+                 pin200.cdnKey,
+                 {{200, "5.0.0.200", pin200.buildKey}, {100, "5.0.0.100", pin100.buildKey}},
                  {{"us", us}}}};
     }
 
-    static std::string versions(const std::string& build, const std::string& cdn) {
+    void setLive(const std::string& build, int number) {
+        fake.answers[kVersions] = {FakeHttp::ok(versions(build, live.cdnKey, number))};
+    }
+    static std::string versions(const std::string& build, const std::string& cdn,
+                                int number = 300) {
         return "Region!STRING:0|BuildConfig!HEX:16|CDNConfig!HEX:16|KeyRing!HEX:16|BuildId!DEC:4|"
                "VersionsName!String:0|ProductConfig!HEX:16\n## seqn = 1\ncn|" +
-               build + "|" + cdn + "||300|5.0.0.300|" + key('9') + "\n";
+               build + "|" + cdn + "||" + std::to_string(number) + "|5.0.0." +
+               std::to_string(number) + "|" + key('9') + "\n";
     }
 
     static std::string url(const std::string& host, const std::string& kind, const std::string& k,
@@ -188,6 +192,7 @@ TEST_CASE("a region without a server list uses its host names") {
 TEST_CASE("resolve falls back to the newest pin and says why") {
     World w;
     std::string expected;
+    std::string cdnConfig = w.pin200.cdnKey;
     SECTION("version server down") {
         w.fake.downHosts = {"us.version.battle.net"};
         expected = "connection refused";
@@ -207,6 +212,7 @@ TEST_CASE("resolve falls back to the newest pin and says why") {
     SECTION("live build config missing") {
         w.drop(w.live.buildKey);
         expected = w.live.buildKey;
+        cdnConfig = w.live.cdnKey; // That one is good.
     }
     SECTION("live CDN config damaged on every host") {
         for (const std::string host : {"one.test", "two.test"})
@@ -218,7 +224,7 @@ TEST_CASE("resolve falls back to the newest pin and says why") {
     CHECK_FALSE(r->live);
     CHECK(r->build == 200);
     CHECK(r->buildConfig == w.pin200.buildKey);
-    CHECK(r->archives == 2);
+    CHECK(r->cdnConfig == cdnConfig);
     INFO(r->reason);
     CHECK(contains(r->reason, expected));
 }
@@ -245,6 +251,10 @@ TEST_CASE("resolve --build picks the live build or a pin") {
     CHECK_FALSE(pin->live);
     CHECK(pin->build == 100);
     CHECK(contains(pin->reason, "300"));
+
+    // Blizzard changes the archives over time. Only the live CDN config names those that are there.
+    CHECK(pin->cdnConfig == w.live.cdnKey);
+    CHECK(pin->archives == 3);
 
     const auto unknown = w.resolve(forBuild(150));
     REQUIRE_FALSE(unknown);
@@ -335,43 +345,53 @@ TEST_CASE("resolve exit codes and messages") {
     CHECK(contains(w.err.str(), "150"));
 }
 
-TEST_CASE("resolve --check-pin asks for the configs, the exe and every archive index") {
+TEST_CASE("resolve --check-pin asks for the configs and every archive index") {
     World w;
+    w.setLive(w.pin200.buildKey, 200);
     CHECK(w.run({"--check-pin"}) == ExitOk);
-    CHECK(contains(w.out.str(), "200"));
-    CHECK(contains(w.out.str(), "100"));
-    // Pin 200: exe + 2 indexes. Pin 100: exe + 1 index. All as one-byte requests.
-    CHECK(w.fake.rangeRequests.size() == 5);
+    CHECK(contains(w.out.str(), "2 builds listed"));
+    CHECK(w.fake.rangeRequests.size() == 2); // The indexes, as one-byte requests.
+    for (const std::string& config : {w.pin200.buildKey, w.pin100.buildKey, w.pin200.cdnKey})
+        CHECK(std::ranges::any_of(w.fake.requests,
+                                  [&](const std::string& url) { return contains(url, config); }));
 }
 
 TEST_CASE("resolve --check-pin limits itself to --build") {
     World w;
+    w.drop(w.pin200.buildKey);
     CHECK(w.run({"--check-pin", "--build", "100"}) == ExitOk);
-    CHECK(w.fake.rangeRequests.size() == 2);
+    CHECK(w.run({"--check-pin", "--build", "200"}) == ExitBuildNotUsable);
     CHECK(w.run({"--check-pin", "--build", "150"}) == ExitBuildNotUsable);
 }
 
 TEST_CASE("resolve --check-pin names what is missing") {
     World w;
+    w.setLive(w.pin200.buildKey, 200);
+    std::string missing;
     SECTION("an archive index") {
-        w.drop(key('b'));
-        CHECK(w.run({"--check-pin"}) == ExitBuildNotUsable);
-        CHECK(contains(w.out.str(), key('b')));
+        missing = key('b');
     }
-    SECTION("the exe") {
-        w.drop(kExe);
-        CHECK(w.run({"--check-pin"}) == ExitBuildNotUsable);
-        CHECK(contains(w.out.str(), kExe));
+    SECTION("a build config") {
+        missing = w.pin100.buildKey;
     }
-    SECTION("a config") {
-        w.drop(w.pin100.cdnKey);
-        CHECK(w.run({"--check-pin"}) == ExitBuildNotUsable);
-        CHECK(contains(w.out.str(), w.pin100.cdnKey));
+    SECTION("the CDN config") {
+        missing = w.pin200.cdnKey;
     }
+    w.drop(missing);
+    CHECK(w.run({"--check-pin"}) == ExitBuildNotUsable);
+    CHECK(contains(w.out.str(), "missing: "));
+    CHECK(contains(w.out.str(), missing));
+}
+
+TEST_CASE("resolve --check-pin says when the list is out of date") {
+    World w;
+    CHECK(w.run({"--check-pin"}) == ExitBuildNotUsable);
+    CHECK(contains(w.out.str(), "not listed: live build 300"));
 }
 
 TEST_CASE("resolve --check-pin reports unreachable hosts as a network error") {
     World w;
+    w.setLive(w.pin200.buildKey, 200);
     w.fake.downHosts = {"one.test", "two.test"};
     CHECK(w.run({"--check-pin"}) == ExitNetwork);
 }
@@ -386,9 +406,12 @@ TEST_CASE("resolve --check-pin --json") {
     World w;
     w.drop(key('b'));
     CHECK(w.run({"--check-pin", "--json", "--build", "200"}) == ExitBuildNotUsable);
-    CHECK(w.out.str() == "{\"product\":\"s2c\",\"pins\":[{\"build\":200,\"ok\":false,\"checked\":5,"
-                         "\"missing\":[\"archive index " +
-                             key('b') + "\"],\"unreachable\":[]}]}\n");
+    CHECK(w.out.str() == "{\"product\":\"s2c\",\"builds\":1,\"checked\":4,\"missing\":[\"archive "
+                         "index " +
+                             key('b') + "\"],\"unreachable\":[],\"not_listed\":null}\n");
+    w.out.str("");
+    CHECK(w.run({"--check-pin", "--json"}) == ExitBuildNotUsable);
+    CHECK(contains(w.out.str(), "\"not_listed\":300}"));
 }
 
 TEST_CASE("reopenBuild opens an unpinned build while another is live") {

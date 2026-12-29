@@ -24,8 +24,9 @@ configs match their keys, otherwise the newest build pinned in this program.
   --cdn-region <r>        content servers to use: us, eu, kr, tw, cn (default: us)
   --version-region <r>    row of the version list to read (default: cn)
   --product <p>           product code (default: s2c)
-  --check-pin             check that every file the pinned builds need is still
-                          offered, instead of resolving
+  --check-pin             check instead that the configs and archives of the
+                          pinned builds are still offered, and that the live
+                          build is one of them
   --json                  print JSON
   --help                  print this text
 
@@ -211,15 +212,13 @@ const PinList* findPins(const std::vector<PinList>& pins, const std::string& pro
 
 // --- --check-pin -----------------------------------------------------------
 
-struct PinReport {
-    std::uint32_t build = 0;
+struct ListReport {
+    std::size_t builds = 0;
     std::size_t checked = 0;
     std::vector<std::string> missing; ///< Or damaged.
     std::vector<std::string> unreachable;
+    std::optional<std::uint32_t> notListed; ///< The live build, if the list lacks it.
 
-    bool ok() const {
-        return missing.empty() && unreachable.empty();
-    }
     void add(const std::string& what, const FetchError* error) {
         ++checked;
         if (!error)
@@ -231,24 +230,27 @@ struct PinReport {
     }
 };
 
-PinReport checkPin(HttpClient& http, const Cdn& cdn, const Pin& pin) {
-    PinReport report;
-    report.build = pin.build;
-    const auto build = fetchConfig(http, cdn, pin.buildConfig);
-    report.add("build config " + pin.buildConfig, build ? nullptr : &build.error());
-    const auto config = fetchConfig(http, cdn, pin.cdnConfig);
-    report.add("CDN config " + pin.cdnConfig, config ? nullptr : &config.error());
-
-    std::vector<std::string> names{"executable " + pin.exeEKey};
-    std::vector<std::vector<std::string>> files{cdnUrls(cdn, "data", pin.exeEKey)};
-    if (config)
-        for (const std::string& archive : archiveKeys(*config)) {
-            names.push_back("archive index " + archive);
-            files.push_back(cdnUrls(cdn, "data", archive, ".index"));
-        }
+/// Check the configs of @p builds, and the archives that the listed CDN config names.
+ListReport checkList(HttpClient& http, const Cdn& cdn, const PinList& pins,
+                     const std::vector<const Pin*>& builds) {
+    ListReport report;
+    report.builds = builds.size();
+    for (const Pin* const pin : builds) {
+        const auto config = fetchConfig(http, cdn, pin->buildConfig);
+        report.add("build config " + pin->buildConfig + " of build " + std::to_string(pin->build),
+                   config ? nullptr : &config.error());
+    }
+    const auto config = fetchConfig(http, cdn, pins.cdnConfig);
+    report.add("CDN config " + pins.cdnConfig, config ? nullptr : &config.error());
+    if (!config)
+        return report;
+    const std::vector<std::string> archives = archiveKeys(*config);
+    std::vector<std::vector<std::string>> files;
+    for (const std::string& archive : archives)
+        files.push_back(cdnUrls(cdn, "data", archive, ".index"));
     const auto results = http.probeAll(files);
     for (std::size_t i = 0; i < results.size(); ++i)
-        report.add(names[i], results[i] ? nullptr : &results[i].error());
+        report.add("archive index " + archives[i], results[i] ? nullptr : &results[i].error());
     return report;
 }
 
@@ -286,28 +288,22 @@ void printBuild(const ResolvedBuild& r, bool json, std::ostream& out, std::ostre
         out << "server        " << server << "/" << r.cdn.path << "\n";
 }
 
-void printReports(const std::string& product, const std::vector<PinReport>& reports, bool json,
-                  std::ostream& out) {
+void printReport(const std::string& product, const ListReport& r, bool json, std::ostream& out) {
     if (json) {
-        out << "{\"product\":" << jsonString(product) << ",\"pins\":[";
-        for (std::size_t i = 0; i < reports.size(); ++i) {
-            const PinReport& r = reports[i];
-            out << (i > 0 ? "," : "") << "{\"build\":" << r.build
-                << ",\"ok\":" << (r.ok() ? "true" : "false") << ",\"checked\":" << r.checked
-                << ",\"missing\":" << jsonList(r.missing)
-                << ",\"unreachable\":" << jsonList(r.unreachable) << "}";
-        }
-        out << "]}\n";
+        out << "{\"product\":" << jsonString(product) << ",\"builds\":" << r.builds
+            << ",\"checked\":" << r.checked << ",\"missing\":" << jsonList(r.missing)
+            << ",\"unreachable\":" << jsonList(r.unreachable) << ",\"not_listed\":"
+            << (r.notListed ? std::to_string(*r.notListed) : "null") << "}\n";
         return;
     }
-    for (const PinReport& r : reports) {
-        out << "build " << r.build << ": " << r.checked << " files checked, " << r.missing.size()
-            << " missing, " << r.unreachable.size() << " not reachable\n";
-        for (const std::string& what : r.missing)
-            out << "  missing: " << what << "\n";
-        for (const std::string& what : r.unreachable)
-            out << "  not reachable: " << what << "\n";
-    }
+    out << product << ": " << r.builds << " builds listed, " << r.checked << " files checked, "
+        << r.missing.size() << " missing, " << r.unreachable.size() << " not reachable\n";
+    for (const std::string& what : r.missing)
+        out << "  missing: " << what << "\n";
+    for (const std::string& what : r.unreachable)
+        out << "  not reachable: " << what << "\n";
+    if (r.notListed)
+        out << "  not listed: live build " << *r.notListed << "\n";
 }
 
 int runCheckPin(HttpClient& http, const ResolveOptions& options, const PinList* pins,
@@ -327,15 +323,16 @@ int runCheckPin(HttpClient& http, const ResolveOptions& options, const PinList* 
         err << "casckit: " << cdn.error().message << "\n";
         return cdn.error().code;
     }
-    std::vector<PinReport> reports;
-    for (const Pin* pin : wanted)
-        reports.push_back(checkPin(http, *cdn, *pin));
-    printReports(options.product, reports, options.json, out);
+    ListReport report = checkList(http, *cdn, *pins, wanted);
+    if (!options.build)
+        if (const auto live = fetchLive(http, options); live && !pins->find(live->build))
+            report.notListed = live->build;
+    printReport(options.product, report, options.json, out);
 
     // A file known to be gone outweighs one that could not be asked for.
-    if (std::ranges::any_of(reports, [](const PinReport& r) { return !r.missing.empty(); }))
+    if (!report.missing.empty() || report.notListed)
         return ExitBuildNotUsable;
-    return std::ranges::all_of(reports, &PinReport::ok) ? ExitOk : ExitNetwork;
+    return report.unreachable.empty() ? ExitOk : ExitNetwork;
 }
 
 } // namespace
@@ -428,8 +425,15 @@ std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
     }
 
     result.reason = why.message;
-    const auto resolved =
-        openBuild(http, result, {pin->build, pin->version, pin->buildConfig, pin->cdnConfig});
+    std::vector<std::string> cdnConfigs{pins->cdnConfig};
+    if (live && live->cdnConfig != pins->cdnConfig)
+        cdnConfigs.insert(cdnConfigs.begin(), live->cdnConfig);
+    std::expected<ResolvedBuild, ResolveError> resolved;
+    for (const std::string& cdnConfig : cdnConfigs) {
+        resolved = openBuild(http, result, {pin->build, pin->version, pin->buildConfig, cdnConfig});
+        if (resolved || resolved.error().code != ExitBuildNotUsable)
+            break;
+    }
     if (!resolved)
         return std::unexpected(ResolveError{
             resolved.error().code, why.message + "; pinned build " + std::to_string(pin->build) +

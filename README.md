@@ -46,9 +46,12 @@ server        https://us.cdn.blizzard.com/tpr/sc2
 ```
 
 Both config files are downloaded and checked against their keys; no game data is. If the version server does not answer, or
-the live configs fail the check, the newest build pinned in [`pins/s2c.json`](pins/s2c.json) is used and the reason is
-printed. `--check-pin` asks whether every file the pinned builds need is still offered. `--json` prints JSON, and
-`casckit resolve --help` lists the other options and the exit codes.
+the live configs fail the check, the newest build listed in [`pins/sc2.json`](pins/sc2.json) is used and the reason is
+printed. `--check-pin` asks whether the listed builds are still offered. `--json` prints JSON, and `casckit resolve --help`
+lists the other options and the exit codes.
+
+Older builds can be named with `--build`, here and in `install` and `update`. The list has the builds that Blizzard still
+offered at the end of 2026.
 
 ### `casckit install`
 

@@ -36,7 +36,7 @@ add_subdirectory(external/WhiteoutLib EXCLUDE_FROM_ALL)
 
 # --- Pinned builds ----------------------------------------------------------
 include(cmake/EmbedPins.cmake)
-casckit_embed_pins("${CMAKE_CURRENT_SOURCE_DIR}/pins/s2c.json"
+casckit_embed_pins("${CMAKE_CURRENT_SOURCE_DIR}/pins/sc2.json"
                    "${CMAKE_CURRENT_BINARY_DIR}/generated/pins_data.inc")
 
 # --- casckit ----------------------------------------------------------------

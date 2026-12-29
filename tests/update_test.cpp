@@ -57,7 +57,7 @@ struct Install : World {
 
     bool has(std::uint32_t number) const {
         const Pin& pin = *pins[0].find(number);
-        return contains(read(".build.info"), "|" + pin.buildConfig + "|" + pin.cdnConfig + "|") &&
+        return contains(read(".build.info"), "|" + pin.buildConfig + "|") &&
                contains(read("casckit-install.txt"), "build = " + std::to_string(number) + "\n");
     }
 
@@ -417,6 +417,14 @@ TEST_CASE("update keeps the servers the client may use") {
         w.replaceInfo("|0.0.0.0|http://0.0.0.0:9/|", "|one.test|http://one.test/?maxhosts=4|");
         REQUIRE(w.update({"--no-verify"}) == ExitOk);
         CHECK(contains(w.read(".build.info"), "|one.test|http://one.test/?maxhosts=4|"));
+    }
+    SECTION("and brings a client that downloads the new CDN config of the same build") {
+        w.setLive(300);
+        CHECK_FALSE(contains(w.read(".build.info"), w.pins[0].cdnConfig));
+        w.replaceInfo("|0.0.0.0|http://0.0.0.0:9/|", "|one.test|http://one.test/?maxhosts=4|");
+        REQUIRE(w.update({"--no-verify"}) == ExitOk);
+        CHECK(contains(w.read(".build.info"), "|" + w.pins[0].cdnConfig + "|"));
+        CHECK(w.has(300));
     }
     SECTION("but not the address that made the client slow") {
         w.replaceInfo("|0.0.0.0|http://0.0.0.0:9/|", "|127.0.0.1|http://127.0.0.1:9/|");

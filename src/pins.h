@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //
-// Builds known to work, compiled in from pins/*.json. Keys only: no game data.
+// Builds that Blizzard still offers, compiled in from pins/*.json. Keys only: no game data.
 #pragma once
 
 #include <cstdint>
@@ -24,8 +24,6 @@ struct Pin {
     std::uint32_t build = 0;
     std::string version;
     std::string buildConfig;
-    std::string cdnConfig;
-    std::string exeEKey; ///< SC2_x64.exe. Finding it otherwise needs the 46 MB ENCODING file.
 };
 
 struct PinnedCdn {
@@ -35,6 +33,9 @@ struct PinnedCdn {
 
 struct PinList {
     std::string product;
+    /// Of a recent build. It names all archives, so older builds are found with it as well. Their
+    /// own CDN configs name archives that are gone.
+    std::string cdnConfig;
     std::vector<Pin> builds; ///< Newest first.
     std::vector<PinnedCdn> cdns;
 

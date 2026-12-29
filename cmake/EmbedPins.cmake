@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# casckit_embed_pins(<pins.json> <out.inc>): turn a pin list into the C++
-# initializer that src/pins.cpp includes, so the binary needs no data file.
+# casckit_embed_pins(<pins.json> <out.inc>): turn the lists of a game's products
+# into the C++ initializers that src/pins.cpp includes, so the binary needs no
+# data file.
 # A malformed list stops the configure step.
 # string(JSON): https://cmake.org/cmake/help/latest/command/string.html#json
 
@@ -11,34 +12,20 @@ function(_casckit_check value pattern what)
     endif()
 endfunction()
 
+function(_casckit_check_key value what)
+    string(LENGTH "${value}" length)
+    _casckit_check("${value}" "^[0-9a-f]+$" "${what}")
+    _casckit_check("${length}" "^32$" "length of ${what}")
+endfunction()
+
 function(casckit_embed_pins json_path out_path)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${json_path}")
     file(READ "${json_path}" json)
-    set(hex32 "^[0-9a-f]+$")
 
-    string(JSON product GET "${json}" product)
-    _casckit_check("${product}" "^[a-z0-9_]+$" "${json_path}: product")
-    set(out "// Generated from the pin list by cmake/EmbedPins.cmake.\nPinList{\"${product}\",\n{\n")
+    string(JSON cdn_config GET "${json}" cdn_config)
+    _casckit_check_key("${cdn_config}" "${json_path}: cdn_config")
 
-    string(JSON count LENGTH "${json}" builds)
-    math(EXPR last "${count} - 1")
-    foreach(i RANGE ${last})
-        string(JSON build GET "${json}" builds ${i} build)
-        string(JSON version GET "${json}" builds ${i} version)
-        _casckit_check("${build}" "^[0-9]+$" "${json_path}: build")
-        _casckit_check("${version}" "^[0-9.]+$" "${json_path}: version")
-        string(APPEND out "    {${build}, \"${version}\"")
-        foreach(field build_config cdn_config exe_ekey)
-            string(JSON key GET "${json}" builds ${i} ${field})
-            string(LENGTH "${key}" length)
-            _casckit_check("${key}" "${hex32}" "${json_path}: ${field}")
-            _casckit_check("${length}" "^32$" "${json_path}: length of ${field}")
-            string(APPEND out ", \"${key}\"")
-        endforeach()
-        string(APPEND out "},\n")
-    endforeach()
-    string(APPEND out "},\n{\n")
-
+    set(cdns "")
     string(JSON count LENGTH "${json}" cdns)
     math(EXPR last "${count} - 1")
     foreach(i RANGE ${last})
@@ -46,17 +33,37 @@ function(casckit_embed_pins json_path out_path)
         string(JSON path GET "${json}" cdns ${i} path)
         _casckit_check("${region}" "^[a-z]+$" "${json_path}: region")
         _casckit_check("${path}" "^[a-z0-9/]+$" "${json_path}: path")
-        string(APPEND out "    {\"${region}\", {\"${path}\", {")
+        string(APPEND cdns "    {\"${region}\", {\"${path}\", {")
         string(JSON servers LENGTH "${json}" cdns ${i} servers)
         math(EXPR last_server "${servers} - 1")
         foreach(j RANGE ${last_server})
             string(JSON server GET "${json}" cdns ${i} servers ${j})
             _casckit_check("${server}" "^https://[a-z0-9.-]+$" "${json_path}: server")
-            string(APPEND out "\"${server}\", ")
+            string(APPEND cdns "\"${server}\", ")
         endforeach()
-        string(APPEND out "}}},\n")
+        string(APPEND cdns "}}},\n")
     endforeach()
-    string(APPEND out "}}\n")
+
+    set(out "// Generated from the build lists by cmake/EmbedPins.cmake.\n")
+    string(JSON count LENGTH "${json}" products)
+    math(EXPR last "${count} - 1")
+    foreach(i RANGE ${last})
+        string(JSON product GET "${json}" products ${i} product)
+        _casckit_check("${product}" "^[a-z0-9_]+$" "${json_path}: product")
+        string(APPEND out "PinList{\"${product}\", \"${cdn_config}\",\n{\n")
+        string(JSON builds LENGTH "${json}" products ${i} builds)
+        math(EXPR last_build "${builds} - 1")
+        foreach(j RANGE ${last_build})
+            string(JSON build GET "${json}" products ${i} builds ${j} build)
+            string(JSON version GET "${json}" products ${i} builds ${j} version)
+            string(JSON key GET "${json}" products ${i} builds ${j} build_config)
+            _casckit_check("${build}" "^[0-9]+$" "${json_path}: build")
+            _casckit_check("${version}" "^[0-9.]+$" "${json_path}: version")
+            _casckit_check_key("${key}" "${json_path}: build_config of ${build}")
+            string(APPEND out "    {${build}, \"${version}\", \"${key}\"},\n")
+        endforeach()
+        string(APPEND out "},\n{\n${cdns}}},\n")
+    endforeach()
 
     # Rewrites the file only when it changed.
     file(CONFIGURE OUTPUT "${out_path}" CONTENT "${out}" @ONLY)
