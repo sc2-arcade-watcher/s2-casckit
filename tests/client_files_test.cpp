@@ -34,6 +34,14 @@ TEST_CASE("selectClientFiles takes the Windows programs and the login browser") 
     CHECK((*files)[2].path == "Support/BlizzardBrowser/c.exe");
 }
 
+TEST_CASE("selectClientFiles knows the program of Heroes of the Storm") {
+    const auto manifest = InstallManifest::open(makeInstallManifest(
+        {{"Versions/Base1/HeroesOfTheStorm_x64.exe", keyNumber(1), 10, true}}));
+    REQUIRE(manifest);
+    REQUIRE(selectClientFiles(*manifest));
+    CHECK(casckit::isClientProgram(selectClientFiles(*manifest)->front()));
+}
+
 TEST_CASE("selectClientFiles needs the 64-bit client") {
     const auto manifest = InstallManifest::open(
         makeInstallManifest({{"Versions/Base1/SC2.exe", keyNumber(1), 10, true},

@@ -29,8 +29,9 @@ to go on.
 If the install already has that build, its program files are checked, and those
 that are missing or damaged are downloaded again. Game data is not repaired.
 
-  --product <p>       change the install to s2 (global), s2t (public test) or
-                      s2c (China); without it the product stays
+  --product <p>       change StarCraft II to s2 (global), s2t (public test) or
+                      s2c (China), or Heroes of the Storm to hero or herot
+                      (public test); without it the product stays
   --build <n>         this build instead of the live one, also an older one;
                       'casckit builds' lists them
   --no-verify         do not read all game data again at the end
@@ -151,6 +152,10 @@ std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions opti
         << productText(installed->marker.product) << std::endl;
     if (!options.build.productGiven)
         setProduct(options.build, installed->marker.product);
+    if (const Game& game = *findProduct(installed->marker.product)->game;
+        findProduct(options.build.product)->game != &game)
+        return badFolder("it has " + std::string(game.name) +
+                         "; install the other game into another folder");
     const auto target = findTarget(http, options.build, *installed, pins);
     if (!target)
         return std::unexpected(target.error());

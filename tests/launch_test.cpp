@@ -49,7 +49,9 @@ struct FakeSystem final : casckit::ClientSystem {
     bool connected = false;
 
     std::uint32_t ownProcessId() override { return 77; }
-    std::expected<LauncherMemory, std::string> createMemory() override {
+    std::string memoryName;
+    std::expected<LauncherMemory, std::string> createMemory(const std::string& name) override {
+        memoryName = name;
         if (!memoryProblem.empty())
             return std::unexpected(memoryProblem);
         return LauncherMemory(block);
@@ -162,6 +164,7 @@ TEST_CASE("launch starts the client with its languages and ends") {
     REQUIRE(i.launch() == casckit::ExitOk);
     REQUIRE(i.system.started);
     CHECK(i.system.started->program == i.folder / "Versions/Base300/SC2_x64.exe");
+    CHECK(i.system.memoryName == "StarCraft II IPC Mem");
     CHECK(i.system.started->workingFolder == i.folder / "Support64");
     CHECK(i.system.started->arguments == "-LocaleIdData plPL -LocaleIdAssets enUS");
     CHECK(i.system.goesOn);
@@ -240,6 +243,27 @@ TEST_CASE("launch finds a program whose folder has another number than the build
         CHECK(contains(w.err.str(), "casckit update"));
         CHECK_FALSE(system.started);
     }
+}
+
+TEST_CASE("launch starts Heroes of the Storm, but no maps in it") {
+    World w(kEnough);
+    w.publishHeroes(301);
+    const TempFolder temporary;
+    const std::string folder = (temporary.path / "game").string();
+    REQUIRE(w.run({folder, "--product", "hero", "--no-verify"}) == ExitOk);
+    FakeSystem system;
+    CHECK(runLaunch({folder}, &system, w.out, w.err) == ExitOk);
+    REQUIRE(system.started);
+    CHECK(system.memoryName == "Heroes of the Storm IPC Mem");
+    CHECK(system.started->program ==
+          fs::absolute(folder) / "Versions/Base301/HeroesOfTheStorm_x64.exe");
+
+    system = {};
+    put(temporary.path / "a.SC2Map");
+    CHECK(runLaunch({folder, "--map", (temporary.path / "a.SC2Map").string()}, &system, w.out,
+                    w.err) == ExitUsage);
+    CHECK(contains(w.err.str(), "only for StarCraft II"));
+    CHECK_FALSE(system.started);
 }
 
 TEST_CASE("launch says that an install with an overlay works only offline") {

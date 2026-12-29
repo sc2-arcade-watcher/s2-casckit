@@ -1,0 +1,26 @@
+{
+  "cdn_config": "c4c30858ae105b3787872d17410004e0",
+  "products": [
+    {
+      "product": "hero",
+      "builds": [
+        { "build": 98858, "version": "2.57.1.98858", "build_config": "6771afb0d195e1fc304d352fb00613c9" },
+        { "build": 90670, "version": "2.55.3.90670", "build_config": "ee880000f9f8da932c9513a2760b280a" },
+        { "build": 89566, "version": "2.55.3.89566", "build_config": "a1eb46877f0c27e66f1dcd169866b34b" },
+        { "build": 83004, "version": "2.53.0.83004", "build_config": "18801240a3618e1594029f4a8787c906" }
+      ]
+    },
+    {
+      "product": "herot",
+      "builds": [
+        { "build": 98674, "version": "2.57.1.98674", "build_config": "49725ebf2ce1dbfda65efa1d41bcea50" }
+      ]
+    }
+  ],
+  "cdns": [
+    { "region": "us", "path": "tpr/Hero-Live-a", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"] },
+    { "region": "eu", "path": "tpr/Hero-Live-a", "servers": ["https://eu.cdn.blizzard.com", "https://level3.ssl.blizzard.com"] },
+    { "region": "kr", "path": "tpr/Hero-Live-a", "servers": ["https://blizzard.gcdn.cloudn.co.kr", "https://kr.cdn.blizzard.com", "https://level3.ssl.blizzard.com"] },
+    { "region": "tw", "path": "tpr/Hero-Live-a", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"] }
+  ]
+}

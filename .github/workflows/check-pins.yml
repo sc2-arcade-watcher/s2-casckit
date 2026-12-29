@@ -25,9 +25,10 @@ jobs:
       - run: cmake --preset release -DCASCKIT_BUILD_TESTS=OFF
       - run: cmake --build --preset release --parallel --target casckit
       # Exit code 3: a server could not be reached. 4: a file is gone, or the live build is not listed.
-      - run: ./build/release/casckit resolve --check-pin --product s2 --version-region us
-        if: always()
-      - run: ./build/release/casckit resolve --check-pin --product s2t --version-region us
-        if: always()
-      - run: ./build/release/casckit resolve --check-pin --product s2c
-        if: always()
+      - name: Check every product
+        run: |
+          code=0
+          for product in s2 s2t s2c hero herot; do
+            ./build/release/casckit resolve --check-pin --product $product || code=$?
+          done
+          exit $code

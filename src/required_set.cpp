@@ -37,8 +37,8 @@ bool isRequiredPackage(std::string_view package, const Locales& locales) {
     const std::string_view stem = name.substr(0, dot);
     const std::string_view extension =
         dot == std::string_view::npos ? std::string_view{} : name.substr(dot + 1);
-    return extension == "sc2mod" || extension == "sc2campaign" || stem.starts_with("base") ||
-           stem.starts_with("teen") || stem == normalized(locales.text) ||
+    return extension == "sc2mod" || extension == "sc2campaign" || extension == "stormmod" ||
+           stem.starts_with("base") || stem.starts_with("teen") || stem == normalized(locales.text) ||
            stem == normalized(locales.assets);
 }
 

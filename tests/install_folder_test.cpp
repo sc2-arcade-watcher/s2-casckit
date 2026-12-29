@@ -84,6 +84,14 @@ TEST_CASE("what RawStoreWriter::create() leaves is new and can be cleared") {
     createStore(folder.path);
 }
 
+TEST_CASE("the empty data folder of Heroes of the Storm is a leftover too") {
+    const TempFolder folder;
+    fs::create_directories(folder.path / "HeroesData" / "data");
+    REQUIRE(casckit::inspectFolder(folder.path) == casckit::FolderKind::New);
+    CHECK(casckit::clearLeftovers(folder.path) == "");
+    CHECK(fs::is_empty(folder.path));
+}
+
 TEST_CASE("nested empty folders and a temporary marker are leftovers") {
     const TempFolder folder;
     fs::create_directories(folder.path / "SC2Data" / "a" / "b" / "c");

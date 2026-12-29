@@ -19,7 +19,8 @@ constexpr std::string_view kHelp = R"(usage: casckit builds [options]
 List the builds that 'install' and 'update' can take, newest first: those that
 this program knows, and the live ones.
 
-  --product <p>    only s2 (global), s2t (public test) or s2c (China)
+  --product <p>    only this one: s2 (global), s2t (public test) or s2c (China);
+                   hero or herot (public test) for Heroes of the Storm
   --json           print JSON
   --help           print this text
 

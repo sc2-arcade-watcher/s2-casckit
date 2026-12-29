@@ -30,10 +30,11 @@ constexpr std::string_view kHelp =
        casckit install --dry-run [options]
        casckit install <folder> --client-files-only [options]
 
-Download StarCraft II from Blizzard's content servers into a new or empty
-folder: the program files, and the game data that the client needs to start
-offline. If it is interrupted, run it again with the same folder: it goes on
-with the same build and languages, and downloads only what is missing.
+Download StarCraft II or Heroes of the Storm from Blizzard's content servers
+into a new or empty folder: the program files, and the game data that the client
+needs to start offline. If it is interrupted, run it again with the same folder:
+it goes on with the same build and languages, and downloads only what is
+missing.
 
   --dry-run               print what an install needs, and write nothing
   --client-files-only     write only the program files (Versions, Support64 and
@@ -46,7 +47,8 @@ with the same build and languages, and downloads only what is missing.
   --text-locale <l>       language of texts, such as enUS (default: enUS)
   --asset-locale <l>      language of voices (default: enUS)
   --product <p>           s2 (global), s2t (public test) or s2c (China, the
-                          default)
+                          default); hero or herot (public test) for Heroes of
+                          the Storm
   --build <n>             this build of the product instead of the live one;
                           'casckit builds' lists them
   --cdn-region <r>        content servers to use: us, eu, kr, tw, cn (default: us)
@@ -137,8 +139,8 @@ std::expected<casc::RawStoreWriter, ResolveError> resumeStore(const fs::path& fo
     if (const std::string problem = takeLock(folder, lock); !problem.empty())
         return badFolder(problem);
     casc::RawResumeError why = casc::RawResumeError::None;
-    auto writer = casc::RawStoreWriter::resume(utf8(folder), {}, casc::RawResumeDamage::Refuse,
-                                               &why);
+    auto writer = casc::RawStoreWriter::resume(
+        utf8(folder), {.dataFolder = dataFolderIn(folder)}, casc::RawResumeDamage::Refuse, &why);
     if (writer)
         return std::move(*writer);
     switch (why) {
@@ -150,8 +152,8 @@ std::expected<casc::RawStoreWriter, ResolveError> resumeStore(const fs::path& fo
     case casc::RawResumeError::Inaccessible:
         return badFolder("the game data of the earlier run cannot be read or changed");
     default:
-        return badFolder("its SC2Data folder is not what an earlier run left; choose another "
-                         "folder");
+        return badFolder("its " + dataFolderIn(folder) +
+                         " folder is not what an earlier run left; choose another folder");
     }
 }
 
@@ -162,7 +164,8 @@ std::expected<casc::RawStoreWriter, ResolveError> createStore(const fs::path& fo
                                                               FolderLock& lock) {
     if (const std::string problem = clearLeftovers(folder); !problem.empty())
         return badFolder(problem);
-    auto writer = casc::RawStoreWriter::create(utf8(folder));
+    auto writer = casc::RawStoreWriter::create(
+        utf8(folder), {.dataFolder = std::string(findProduct(marker.product)->game->dataFolder)});
     if (!writer)
         return badFolder("cannot create the game data folder in it");
     if (const std::string problem = takeLock(folder, lock); !problem.empty())

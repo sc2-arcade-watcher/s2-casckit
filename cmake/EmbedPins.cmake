@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# casckit_embed_pins(<pins.json> <out.inc>): turn the lists of a game's products
-# into the C++ initializers that src/pins.cpp includes, so the binary needs no
-# data file.
+# casckit_embed_pins(<out.inc> <pins.json>...): turn the lists of builds, one
+# file for each game, into the C++ initializers that src/pins.cpp includes, so
+# the binary needs no data file.
 # A malformed list stops the configure step.
 # string(JSON): https://cmake.org/cmake/help/latest/command/string.html#json
 
@@ -18,7 +18,8 @@ function(_casckit_check_key value what)
     _casckit_check("${length}" "^32$" "length of ${what}")
 endfunction()
 
-function(casckit_embed_pins json_path out_path)
+# The PinLists of one file, in the variable out_var.
+function(_casckit_read_pins json_path out_var)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${json_path}")
     file(READ "${json_path}" json)
 
@@ -32,7 +33,7 @@ function(casckit_embed_pins json_path out_path)
         string(JSON region GET "${json}" cdns ${i} region)
         string(JSON path GET "${json}" cdns ${i} path)
         _casckit_check("${region}" "^[a-z]+$" "${json_path}: region")
-        _casckit_check("${path}" "^[a-z0-9/]+$" "${json_path}: path")
+        _casckit_check("${path}" "^[A-Za-z0-9/-]+$" "${json_path}: path")
         string(APPEND cdns "    {\"${region}\", {\"${path}\", {")
         string(JSON servers LENGTH "${json}" cdns ${i} servers)
         math(EXPR last_server "${servers} - 1")
@@ -44,7 +45,7 @@ function(casckit_embed_pins json_path out_path)
         string(APPEND cdns "}}},\n")
     endforeach()
 
-    set(out "// Generated from the build lists by cmake/EmbedPins.cmake.\n")
+    set(out "")
     string(JSON count LENGTH "${json}" products)
     math(EXPR last "${count} - 1")
     foreach(i RANGE ${last})
@@ -65,6 +66,15 @@ function(casckit_embed_pins json_path out_path)
         string(APPEND out "},\n{\n${cdns}}},\n")
     endforeach()
 
+    set(${out_var} "${out}" PARENT_SCOPE)
+endfunction()
+
+function(casckit_embed_pins out_path)
+    set(out "// Generated from the build lists by cmake/EmbedPins.cmake.\n")
+    foreach(json_path IN LISTS ARGN)
+        _casckit_read_pins("${json_path}" lists)
+        string(APPEND out "${lists}")
+    endforeach()
     # Rewrites the file only when it changed.
     file(CONFIGURE OUTPUT "${out_path}" CONTENT "${out}" @ONLY)
 endfunction()

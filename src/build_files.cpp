@@ -15,6 +15,7 @@
 
 #include "blob_check.h"
 #include "ngdp_text.h"
+#include "product.h"
 #include "store_read.h"
 
 namespace casckit {
@@ -333,7 +334,8 @@ std::expected<std::vector<ClientFile>, ResolveError> fetchClientFileList(
 
 std::expected<ConfigText, ResolveError> readLocalConfig(const std::filesystem::path& folder,
                                                         const std::string& key) {
-    std::ifstream in(folder / "SC2Data" / "config" / key.substr(0, 2) / key.substr(2, 2) / key,
+    std::ifstream in(folder / dataFolderIn(folder) / "config" / key.substr(0, 2) /
+                         key.substr(2, 2) / key,
                      std::ios::binary);
     const Body text{std::istreambuf_iterator<char>(in), {}};
     if (md5Hex(text) != key)

@@ -12,6 +12,7 @@
 
 #include "blob_check.h"
 #include "bytes.h"
+#include "product.h"
 
 namespace casckit {
 namespace {
@@ -57,7 +58,7 @@ std::optional<IdxName> parseIdxName(const fs::path& path) {
 
 std::expected<StoreReader, std::string> StoreReader::open(const fs::path& folder) {
     StoreReader reader;
-    reader.data_ = folder / "SC2Data" / "data";
+    reader.data_ = folder / dataFolderIn(folder) / "data";
     std::array<std::optional<std::uint32_t>, 16> generations;
     std::array<fs::path, 16> newest;
     std::error_code error;

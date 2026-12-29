@@ -10,9 +10,9 @@
 
 using casckit::PinList;
 
-TEST_CASE("the built-in lists have the three products of StarCraft II") {
+TEST_CASE("the built-in lists have the products of both games") {
     const auto& lists = casckit::builtInPins();
-    REQUIRE(lists.size() == 3);
+    REQUIRE(lists.size() == 5);
     const auto list = [&](std::string_view product) -> const PinList& {
         const auto it = std::ranges::find(lists, product, &PinList::product);
         REQUIRE(it != lists.end());
@@ -25,6 +25,8 @@ TEST_CASE("the built-in lists have the three products of StarCraft II") {
     CHECK(list("s2c").find(98370)->buildConfig == "bb10ee62e9cf3678dfa74233d5657757");
     CHECK(list("s2c").find(98311));
     CHECK(list("s2c").find(98745) == nullptr);
+    CHECK(list("hero").find(98858)->buildConfig == "6771afb0d195e1fc304d352fb00613c9");
+    CHECK(list("herot").find(98674));
 }
 
 TEST_CASE("every built-in list is well formed and newest first") {
@@ -43,7 +45,8 @@ TEST_CASE("every built-in list is well formed and newest first") {
                 CHECK(list.builds[i - 1].build > pin.build);
         }
         REQUIRE(list.findCdn("us"));
-        CHECK(list.findCdn("us")->path == "tpr/sc2");
+        CHECK(list.findCdn("us")->path ==
+              (list.product.starts_with("hero") ? "tpr/Hero-Live-a" : "tpr/sc2"));
         CHECK(list.findCdn("us")->servers.size() == 2);
         CHECK(list.findCdn("nowhere") == nullptr);
     }

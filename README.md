@@ -1,7 +1,8 @@
 # s2-casckit
 
 An unofficial command-line tool that installs the StarCraft II client as a local CASC store from Blizzard's public content
-delivery network, adds custom mods or replaces shipped files in that store, verifies it, and starts the client.
+delivery network, adds custom mods or replaces shipped files in that store, verifies it, and starts the client. It installs
+Heroes of the Storm too.
 
 > **Status: early development.** All commands below work. Packages for Windows and Linux are on the
 > [Releases page](https://github.com/sc2-arcade-watcher/s2-casckit/releases).
@@ -14,8 +15,11 @@ delivery network, adds custom mods or replaces shipped files in that store, veri
 - **Three products.** casckit installs the client that Blizzard publishes for China (`s2c`, the default), the global one (`s2`)
   or the one of the public test (`s2t`), each in any language. Logging in with the unmodified client has not been tested with
   any of them; an English client of the China product does not offer the China region.
-- **Unofficial.** Not affiliated with, endorsed by or supported by Blizzard Entertainment. StarCraft and Battle.net are
-  trademarks of Blizzard Entertainment, Inc.
+- **Heroes of the Storm as well.** It has the same engine and formats: `hero` is the global product, `herot` the public test.
+  `overlay` and `launch --map` are only for StarCraft II. An install has been checked with `verify`, but its client has not
+  been started yet.
+- **Unofficial.** Not affiliated with, endorsed by or supported by Blizzard Entertainment. StarCraft, Heroes of the
+  Storm and Battle.net are trademarks of Blizzard Entertainment, Inc.
 - **Ships no game files.** Every game file, the client executable included, is downloaded by its content hash from
   Blizzard's own CDN and checked against that hash. This repository and its releases contain no Blizzard data or code.
 - **Does not modify the client.** The signed executable is used as downloaded: no patching, no injection, no anti-tamper
@@ -47,7 +51,7 @@ s2t (public test)
 ```
 
 Lists the builds that `install` and `update` take with `--product` and `--build`: the live ones, and older ones that Blizzard
-still offered at the end of 2026. The oldest is 5.0.2.81102, from 2020. `--json` prints JSON.
+still offered at the end of 2026. The oldest of StarCraft II is 5.0.2.81102, from 2020. `--json` prints JSON.
 
 ### `casckit resolve`
 

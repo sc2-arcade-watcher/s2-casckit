@@ -9,6 +9,7 @@
 #include <system_error>
 
 #include "output.h"
+#include "product.h"
 
 namespace casckit {
 namespace {
@@ -169,6 +170,7 @@ void printReport(const casc::StoreVerifyReport& report, ExitCode code, bool json
 ExitCode verifyFolder(const fs::path& folder, bool json, bool progress, std::ostream& out,
                       std::ostream& err) {
     casc::StoreVerifyOptions how;
+    how.dataFolder = dataFolderIn(folder);
     std::error_code error;
     const fs::path store = folder / how.dataFolder;
     if (!fs::is_directory(store, error)) {

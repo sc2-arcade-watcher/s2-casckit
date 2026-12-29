@@ -30,6 +30,7 @@
 #include "install_folder.h"
 #include "ngdp_text.h"
 #include "output.h"
+#include "product.h"
 #include "resolve.h"
 #include "store_read.h"
 
@@ -406,6 +407,8 @@ std::expected<void, ResolveError> overlay(const OverlayOptions& options,
     const auto installed = readInstalled(options.folder);
     if (!installed)
         return badFolder(installed.error());
+    if (findProduct(installed->marker.product)->game != findProduct("s2")->game)
+        return badFolder("overlays are only for StarCraft II");
     if (installed->version != installed->marker.version)
         return badFolder("its last update was stopped; run 'casckit update' on it first");
     out << "installed     " << installed->version

@@ -9,6 +9,7 @@
 #include <whiteout/storages/casc/mndx_catalog.h>
 
 #include "output.h"
+#include "product.h"
 #include "verify.h"
 
 namespace casckit {
@@ -168,7 +169,8 @@ std::expected<void, ResolveError> placeClientFiles(const std::vector<ClientFile>
 
 std::expected<casc::RawStoreWriter, ResolveError> openStore(const fs::path& folder) {
     casc::RawAppendError why = casc::RawAppendError::None;
-    auto writer = casc::RawStoreWriter::append(utf8(folder), {}, &why);
+    auto writer = casc::RawStoreWriter::append(
+        utf8(folder), {.dataFolder = dataFolderIn(folder)}, &why);
     if (writer)
         return std::move(*writer);
     switch (why) {

@@ -18,12 +18,13 @@ TEST_CASE("isRequiredPackage") {
          {"mods/a.sc2mod", "campaigns/b.sc2campaign", "mods/a.sc2mod/base.sc2data",
           "campaigns/b.sc2campaign/base.sc2maps", "mods/a.sc2mod/basefoo.sc2data",
           "mods/a.sc2mod/teen.sc2assets", "mods/a.sc2mod/enus.sc2data",
-          "Mods\\A.SC2Mod\\enUS.SC2Assets", "mods/folder/a.sc2mod", "mods/base"}) {
+          "Mods\\A.SC2Mod\\enUS.SC2Assets", "mods/folder/a.sc2mod", "mods/base",
+          "mods/a.stormmod", "mods/x/a.stormmod/base.stormdata", "mods/a.stormmod/enus.stormdata"}) {
         INFO(package);
         CHECK(isRequiredPackage(package, english));
     }
     for (const char* package :
-         {"mods/a.sc2mod/dede.sc2data", "campaigns/b.sc2campaign/frfr.sc2assets",
+         {"mods/a.sc2mod/dede.sc2data", "mods/a.stormmod/dede.stormdata", "campaigns/b.sc2campaign/frfr.sc2assets",
           "mods/a.sc2mod/xbase.sc2data", "mods/a.sc2mod/enus2.sc2data", "battle.net/base.sc2data",
           "versions.winarchive", "mods", "modsx/a.sc2mod", ""}) {
         INFO(package);

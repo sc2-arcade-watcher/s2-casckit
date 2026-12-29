@@ -172,17 +172,28 @@ struct World {
                               {number, "5.0.0." + std::to_string(number), buildKey});
     }
 
-    /// Make the newest pinned build one of the global product instead.
-    void makeGlobal() {
-        pins.push_back({"s2", pins[0].cdnConfig, {pins[0].builds.front()}, pins[0].cdns});
+    /// Make the newest pinned build one of another product instead.
+    void moveTo(const std::string& product) {
+        pins.push_back({product, pins[0].cdnConfig, {pins[0].builds.front()}, pins[0].cdns});
         pins[0].builds.erase(pins[0].builds.begin());
     }
 
+    /// Publish build @p number of Heroes of the Storm, which is then live.
+    void publishHeroes(std::uint32_t number) {
+        std::erase_if(programs, [](const InstallFile& file) { return file.path == kExePath; });
+        addProgram("Versions/Base" + std::to_string(number) + "/HeroesOfTheStorm_x64.exe",
+                   "the program of Heroes", Place::Loose);
+        addGameFile("mods/h.stormmod/base.stormdata", "hero.xml", Place::Loose);
+        addGameFile("mods/h.stormmod/dede.stormdata", "a German hero.txt", Place::Loose);
+        publish(number);
+        moveTo("hero");
+        setLive(number, "hero");
+    }
+
     /// Let the version server name pinned build @p number as the live one.
-    void setLive(std::uint32_t number, bool global = false) {
-        const Pin& pin = *pins[global ? 1 : 0].find(number);
-        const std::string product = global ? "s2" : "s2c";
-        const std::string region = global ? "us" : "cn";
+    void setLive(std::uint32_t number, const std::string& product = "s2c") {
+        const Pin& pin = *std::ranges::find(pins, product, &PinList::product)->find(number);
+        const std::string region = product == "s2c" ? "cn" : "us";
         const std::string address =
             "https://us.version.battle.net/v2/products/" + product + "/versions";
         fake.answers[address] = {FakeHttp::ok(

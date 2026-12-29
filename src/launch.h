@@ -50,7 +50,8 @@ public:
 
     virtual std::uint32_t ownProcessId() = 0;
     /// The memory that the client looks for, filled with zeros. It is freed with this object.
-    virtual std::expected<LauncherMemory, std::string> createMemory() = 0;
+    /// @p name is Game::launcherMemory.
+    virtual std::expected<LauncherMemory, std::string> createMemory(const std::string& name) = 0;
     /// @return An empty string, or why the program did not start.
     virtual std::string start(const ClientProgram& client) = 0;
     /// The exit code of the started program, if it has ended.

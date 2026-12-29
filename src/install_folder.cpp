@@ -239,7 +239,7 @@ std::expected<FolderKind, std::string> inspectFolder(const fs::path& folder) {
         } else if ((name == "Versions" || name == "Support64" || name == "Support") &&
                    fs::is_directory(type)) {
             programs = name;
-        } else if (name == "SC2Data" && fs::is_directory(type)) {
+        } else if ((name == "SC2Data" || name == "HeroesData") && fs::is_directory(type)) {
             const auto tree = readTree(entry->path());
             if (!tree)
                 return unreadable(tree.error());
@@ -278,7 +278,7 @@ std::string clearLeftovers(const fs::path& folder) {
 
     // fs::remove() deletes no folder that has something in it.
     std::error_code error;
-    const fs::path store = folder / "SC2Data";
+    const fs::path store = folder / dataFolderIn(folder);
     if (fs::is_directory(fs::symlink_status(store, error))) {
         auto tree = readTree(store);
         if (!tree)

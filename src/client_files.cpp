@@ -8,6 +8,8 @@
 #include <string_view>
 #include <system_error>
 
+#include "product.h"
+
 namespace casckit {
 
 namespace fs = std::filesystem;
@@ -61,7 +63,10 @@ bool isFileAt(const fs::path& path, const ClientFile& file) {
 
 bool isClientProgram(const ClientFile& file) {
     const std::string path = lower(file.path);
-    return path.starts_with("versions/") && path.ends_with("/sc2_x64.exe");
+    return path.starts_with("versions/") &&
+           std::ranges::any_of(products(), [&](const Product& product) {
+               return path.ends_with("/" + lower(std::string(product.game->program)));
+           });
 }
 
 fs::path clientFilePath(const fs::path& root, const ClientFile& file) {
@@ -96,7 +101,7 @@ std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
         hasClient |= isClientProgram(files.back());
     }
     if (!hasClient)
-        return std::unexpected("the install manifest has no SC2_x64.exe");
+        return std::unexpected("the install manifest has no 64-bit client");
     return files;
 }
 

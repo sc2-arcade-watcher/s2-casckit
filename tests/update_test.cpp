@@ -155,8 +155,8 @@ TEST_CASE("update downloads only what is new, there and back") {
 
 TEST_CASE("update changes the product only if it is named, and then keeps it") {
     Install w;
-    w.makeGlobal(); // 301. China still has 300.
-    w.setLive(301, true);
+    w.moveTo("s2"); // 301. China still has 300.
+    w.setLive(301, "s2");
     w.setLive(300);
     const auto product = [&] { return readMarker(w.folder)->product; };
     REQUIRE(w.update() == ExitOk);
@@ -180,8 +180,8 @@ TEST_CASE("update changes the product only if it is named, and then keeps it") {
 
 TEST_CASE("a stopped change of the product goes on with the same command") {
     Install w;
-    w.makeGlobal();
-    w.setLive(301, true);
+    w.moveTo("s2");
+    w.setLive(301, "s2");
     w.setLive(300);
     const std::string exe = World::blobUrl(w.eKeyOf["the program of 301"]);
     const auto answer = w.fake.answers[exe];

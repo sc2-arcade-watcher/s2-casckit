@@ -3,15 +3,22 @@
 
 #include <algorithm>
 #include <array>
+#include <system_error>
 
 namespace casckit {
 namespace {
 
-/// s2 also has a row for cn, with an old build. s2c has no other row.
-constexpr std::array<Product, 3> kProducts = {{
-    {"s2", "global", "us"},
-    {"s2t", "public test", "us"},
-    {"s2c", "China", "cn"},
+constexpr Game kStarCraft{"StarCraft II", "SC2Data", "SC2_x64.exe", "StarCraft II IPC Mem", true};
+constexpr Game kHeroes{"Heroes of the Storm", "HeroesData", "HeroesOfTheStorm_x64.exe",
+                       "Heroes of the Storm IPC Mem", false};
+
+/// s2 and hero also have a row for cn, with an old build. s2c has no other row.
+constexpr std::array<Product, 5> kProducts = {{
+    {"s2", "global", "us", &kStarCraft},
+    {"s2t", "public test", "us", &kStarCraft},
+    {"s2c", "China", "cn", &kStarCraft},
+    {"hero", "Heroes of the Storm", "us", &kHeroes},
+    {"herot", "Heroes of the Storm, public test", "us", &kHeroes},
 }};
 
 } // namespace
@@ -30,6 +37,13 @@ std::string productText(std::string_view code) {
     if (const Product* const product = findProduct(code))
         text.append(" (").append(product->name).append(")");
     return text;
+}
+
+std::string dataFolderIn(const std::filesystem::path& folder) {
+    std::error_code error;
+    return std::string(std::filesystem::is_directory(folder / kHeroes.dataFolder, error)
+                           ? kHeroes.dataFolder
+                           : kStarCraft.dataFolder);
 }
 
 } // namespace casckit

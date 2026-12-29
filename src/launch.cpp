@@ -25,6 +25,7 @@
 #include "build_files.h"
 #include "client_files.h"
 #include "folder_lock.h"
+#include "product.h"
 #include "resolve.h"
 #include "store_fill.h"
 
@@ -45,7 +46,7 @@ The client starts up to its login screen. With --map it starts a match on that
 map instead, against the computer and without a login, and the command ends when
 the match runs. Only the Windows program can do this.
 
-  --map <file>   a map, as one .SC2Map file
+  --map <file>   a map of StarCraft II, as one .SC2Map file
   --race <r>     your race: terran, zerg, protoss or random (default: random)
   --level <n>    how strong the computer is, 1 to 10; 8 and more cheat
                  (default: 3)
@@ -231,12 +232,13 @@ std::expected<ClientProgram, std::string> findClient(const fs::path& folder,
     const fs::path root = fs::absolute(folder, error);
     if (error)
         return std::unexpected(error.message());
+    const Game& game = *findProduct(installed.marker.product)->game;
     ClientProgram client;
     client.workingFolder = root / "Support64";
     if (!fs::is_directory(client.workingFolder, error))
         return std::unexpected("it has no Support64 folder" + getBack);
 
-    client.program = root / "Versions" / ("Base" + build) / "SC2_x64.exe";
+    client.program = root / "Versions" / ("Base" + build) / game.program;
     if (fs::is_regular_file(client.program, error))
         return client;
     // Some builds have their program in the folder of an older one, for example build 70326 in
@@ -248,7 +250,8 @@ std::expected<ClientProgram, std::string> findClient(const fs::path& folder,
                 if (isClientProgram(file) && fs::is_regular_file(client.program, error))
                     return client;
             }
-    return std::unexpected("it has no SC2_x64.exe for build " + build + getBack);
+    return std::unexpected("it has no " + std::string(game.program) + " for build " + build +
+                           getBack);
 }
 
 int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, std::ostream& out,
@@ -289,6 +292,11 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
     const auto installed = readInstalled(options->folder);
     if (!installed)
         return badFolder(installed.error());
+    const Game& game = *findProduct(installed->marker.product)->game;
+    if (!match.map.empty() && !game.hasGameApi) {
+        err << "casckit: --map is only for StarCraft II\n";
+        return ExitUsage;
+    }
     auto client = findClient(options->folder, *installed);
     if (!client)
         return badFolder(client.error());
@@ -319,7 +327,7 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
         return ExitOk;
     }
 
-    const auto memory = system->createMemory();
+    const auto memory = system->createMemory(std::string(game.launcherMemory));
     const std::string problem =
         memory ? startClient(*client, *memory, *system, err) : memory.error();
     if (!problem.empty()) {
@@ -361,17 +369,16 @@ public:
 
     std::uint32_t ownProcessId() override { return GetCurrentProcessId(); }
 
-    std::expected<LauncherMemory, std::string> createMemory() override {
-        // https://learn.microsoft.com/windows/win32/api/memoryapi/nf-memoryapi-createfilemappingw
+    std::expected<LauncherMemory, std::string> createMemory(const std::string& name) override {
+        // https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-createfilemappinga
         // New pages are zero. If the name is taken, the existing memory is opened instead.
-        mapping_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
-                                      static_cast<DWORD>(kLauncherMemoryBytes),
-                                      L"StarCraft II IPC Mem");
+        mapping_ = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                      static_cast<DWORD>(kLauncherMemoryBytes), name.c_str());
         const bool taken = GetLastError() == ERROR_ALREADY_EXISTS;
         if (!mapping_)
             return std::unexpected(lastError("cannot create the memory for the handshake"));
         if (taken)
-            return std::unexpected("StarCraft II, or another program that starts it, is already "
+            return std::unexpected("the game, or another program that starts it, is already "
                                    "running");
         // https://learn.microsoft.com/windows/win32/api/memoryapi/nf-memoryapi-mapviewoffile
         view_ = MapViewOfFile(mapping_, FILE_MAP_WRITE, 0, 0, kLauncherMemoryBytes);

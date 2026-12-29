@@ -16,6 +16,9 @@
 #include "folder_lock.h"
 #include "install.h"
 #include "made_up_build.h"
+#include "overlay.h"
+#include "update.h"
+#include "verify.h"
 
 TEST_CASE("parseInstallArgs") {
     const auto options = parseInstallArgs({"folder", "--client-files-only", "--text-locale",
@@ -193,8 +196,8 @@ TEST_CASE("install writes a whole store") {
 
 TEST_CASE("install --product takes the builds of that product, and goes on with it") {
     World w(kEnough);
-    w.makeGlobal();
-    w.setLive(300, true);
+    w.moveTo("s2");
+    w.setLive(300, "s2");
     CHECK(w.run({"--dry-run"}) != ExitOk); // China has none here.
     REQUIRE(w.run({"--dry-run", "--product", "s2"}) == ExitOk);
     CHECK(contains(w.out.str(), "product       s2 (global)\n"));
@@ -212,6 +215,50 @@ TEST_CASE("install --product takes the builds of that product, and goes on with 
     REQUIRE(code == ExitOk);
     CHECK(contains(w.out.str(), "product       s2 (global)\n"));
     CHECK(contains(textOf(readFile(folder.path / "casckit-install.txt")), "product = s2\n"));
+}
+
+TEST_CASE("Heroes of the Storm has its own data folder and program") {
+    World w(kEnough);
+    w.publishHeroes(300);
+    const TempFolder folder;
+    const std::string target = (folder.path / "Heroes").string();
+    const std::string exe = World::blobUrl(w.eKeyOf["the program of Heroes"]);
+    const auto answer = w.fake.answers[exe];
+    w.fake.answers.erase(exe);
+    CHECK(w.run({target, "--product", "hero"}) != ExitOk);
+    w.fake.answers[exe] = answer;
+    const int code = w.run({target}); // Goes on.
+    INFO(w.out.str() << w.err.str());
+    REQUIRE(code == ExitOk);
+    CHECK(contains(w.out.str(), "hero (Heroes of the Storm)"));
+    CHECK(contains(w.out.str(), "result        ok"));
+    CHECK(fs::exists(fs::path(target) / "HeroesData/data/data.000"));
+    CHECK_FALSE(fs::exists(fs::path(target) / "SC2Data"));
+    CHECK(w.asked(World::blobUrl(w.eKeyOf["hero.xml"])));
+    CHECK_FALSE(w.asked(World::blobUrl(w.eKeyOf["a German hero.txt"])));
+
+    SECTION("which verify finds") {
+        CHECK(runVerify({target}, false, w.out, w.err) == ExitOk);
+    }
+    SECTION("update repairs its programs") {
+        fs::remove(fs::path(target) / "Versions/Base300/HeroesOfTheStorm_x64.exe");
+        CHECK(w.run({target}, runUpdate) == ExitOk);
+        CHECK(fs::exists(fs::path(target) / "Versions/Base300/HeroesOfTheStorm_x64.exe"));
+    }
+    SECTION("update does not make another game of it") {
+        CHECK(w.run({target, "--product", "s2c"}, runUpdate) == ExitFolder);
+        CHECK(contains(w.err.str(), "Heroes of the Storm"));
+    }
+    SECTION("overlay does not know it") {
+        fs::create_directory(folder.path / "files");
+        CHECK(runOverlay({target, (folder.path / "files").string()}, w.out, w.err,
+                         w.environment) == ExitFolder);
+        CHECK(contains(w.err.str(), "only for StarCraft II"));
+    }
+    SECTION("a second install is refused") {
+        CHECK(w.run({target, "--product", "hero"}) == ExitFolder);
+        CHECK(contains(w.err.str(), "finished install"));
+    }
 }
 
 TEST_CASE("install without the check at the end") {
