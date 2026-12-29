@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //
-// Builds that Blizzard still offers, compiled in from pins/*.json. Keys only: no game data.
+// Builds that Blizzard still offers, compiled in from pins/*.json, and all others that are known,
+// from pins/*-known.txt. Keys only: no game data.
 #pragma once
 
 #include <cstdint>
@@ -29,6 +30,26 @@ struct Pin {
     std::string buildConfig;
 };
 
+/// What was found out about a build that Blizzard no longer offers. The files decide in the end.
+enum class KnownState {
+    NeedsMirror, ///< A mirror can have all that the game needs.
+    Incomplete,  ///< The same, without some file that the game may do without.
+    Gone,        ///< No copy is known of something it needs.
+    Encrypted,   ///< Its build config cannot be read.
+    OldFormat,   ///< From before CASC, which came with StarCraft II 3.0.
+};
+
+struct KnownBuild {
+    std::uint32_t build = 0;
+    std::string version;
+    KnownState state = KnownState::Gone;
+    std::vector<std::string> buildConfigs; ///< Keys, more likely ones first. Can be empty.
+    std::string product; ///< Blizzard's name, also of one that has no list of its own.
+};
+
+/// The word for @p state in pins/*-known.txt and in JSON.
+std::string_view wordFor(KnownState state);
+
 struct PinnedCdn {
     std::string region;
     Cdn cdn;
@@ -41,8 +62,10 @@ struct PinList {
     std::string cdnConfig;
     std::vector<Pin> builds; ///< Newest first.
     std::vector<PinnedCdn> cdns;
+    std::vector<KnownBuild> known = {}; ///< None of `builds`. Newest first.
 
     const Pin* find(std::uint32_t build) const;
+    const KnownBuild* findKnown(std::uint32_t build) const;
     const Cdn* findCdn(std::string_view region) const;
 };
 

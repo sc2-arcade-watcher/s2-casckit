@@ -191,6 +191,37 @@ std::expected<ResolvedBuild, ResolveError> openBuild(HttpClient& http, ResolvedB
     return result;
 }
 
+/// Open a build that Blizzard no longer offers, as far as its configs can be had: from a mirror, or
+/// because a server still has them.
+std::expected<ResolvedBuild, ResolveError> openKnown(HttpClient& http, const ResolvedBuild& start,
+                                                     const KnownBuild& known,
+                                                     const std::vector<std::string>& cdnConfigs) {
+    const std::string name = "build " + std::to_string(known.build) + " (" + known.version + ")";
+    const auto fail = [&](const std::string& why) {
+        return std::unexpected(ResolveError{ExitBuildNotUsable, name + " " + why});
+    };
+    if (known.state == KnownState::Encrypted)
+        return fail("is known, but its build config is encrypted");
+    if (known.state == KnownState::OldFormat)
+        return fail("is from before StarCraft II 3.0 and has an older format, which casckit cannot "
+                    "install");
+    std::string detail;
+    for (const std::string& buildConfig : known.buildConfigs)
+        for (const std::string& cdnConfig : cdnConfigs) {
+            auto opened =
+                openBuild(http, start, {known.build, known.version, buildConfig, cdnConfig});
+            if (opened || opened.error().code != ExitBuildNotUsable)
+                return opened;
+            detail = ": " + opened.error().message;
+        }
+    return fail(known.state == KnownState::Gone
+                    ? "is no longer offered by Blizzard, and no copy of all its files is known" +
+                          detail
+                    : "is no longer offered by Blizzard; it needs a folder with copies of its "
+                      "files (install --mirror)" +
+                          detail);
+}
+
 const PinList* findPins(const std::vector<PinList>& pins, const std::string& product) {
     const auto it = std::ranges::find(pins, product, &PinList::product);
     return it == pins.end() ? nullptr : &*it;
@@ -455,6 +486,16 @@ std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
         pin = pins->find(*options.build);
     else if (pins && !pins->builds.empty())
         pin = &pins->builds.front();
+    std::vector<std::string> cdnConfigs;
+    if (pins)
+        cdnConfigs.push_back(pins->cdnConfig);
+    if (pins && live && live->cdnConfig != pins->cdnConfig)
+        cdnConfigs.insert(cdnConfigs.begin(), live->cdnConfig);
+    if (!pin && pins && options.build)
+        if (const KnownBuild* const known = pins->findKnown(*options.build)) {
+            result.reason = why.message;
+            return openKnown(http, result, *known, cdnConfigs);
+        }
     if (!pin) {
         const std::string wanted =
             options.build ? "build " + std::to_string(*options.build) : options.product;
@@ -463,9 +504,6 @@ std::expected<ResolvedBuild, ResolveError> resolveBuild(HttpClient& http,
     }
 
     result.reason = why.message;
-    std::vector<std::string> cdnConfigs{pins->cdnConfig};
-    if (live && live->cdnConfig != pins->cdnConfig)
-        cdnConfigs.insert(cdnConfigs.begin(), live->cdnConfig);
     std::expected<ResolvedBuild, ResolveError> resolved;
     for (const std::string& cdnConfig : cdnConfigs) {
         resolved = openBuild(http, result, {pin->build, pin->version, pin->buildConfig, cdnConfig});

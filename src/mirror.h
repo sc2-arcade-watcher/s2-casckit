@@ -21,14 +21,15 @@ namespace casckit {
 
 class Mirror {
 public:
-    /// List the files of @p folders. Each has the layout of the servers below a game's path, such as
-    /// `tpr/sc2`: `data/ab/cd/<key>`, and the same with `config` and `patch`. One with only `data`
-    /// files can leave that folder out. If several have a file, the first one's is used. The error is
-    /// a message for the user.
+    /// List the files of @p folders. Each has the layout of the servers below a game's path, such
+    /// as `tpr/sc2`: `data/ab/cd/<key>`, and the same with `config` and `patch`. One with only
+    /// `data` files can leave that folder out. If several have a file, the first one's is used. The
+    /// error is a message for the user.
     static std::expected<Mirror, std::string> open(
         const std::vector<std::filesystem::path>& folders);
 
-    /// Whether there is a copy of the file that @p url names. Only its end counts, from the kind on.
+    /// Whether there is a copy of the file that @p url names. Only its end counts, from the kind
+    /// on.
     bool has(std::string_view url) const {
         return find(url).has_value();
     }

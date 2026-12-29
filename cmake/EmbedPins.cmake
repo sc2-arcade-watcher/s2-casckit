@@ -2,7 +2,9 @@
 #
 # casckit_embed_pins(<out.inc> <pins.json>...): turn the lists of builds, one
 # file for each game, into the C++ initializers that src/pins.cpp includes, so
-# the binary needs no data file.
+# the binary needs no data file. Beside each is the list of the builds that
+# Blizzard no longer offers, `<name>-known.txt`. It is not JSON, because reading
+# hundreds of entries with string(JSON) takes seconds.
 # A malformed list stops the configure step.
 # string(JSON): https://cmake.org/cmake/help/latest/command/string.html#json
 
@@ -16,6 +18,49 @@ function(_casckit_check_key value what)
     string(LENGTH "${value}" length)
     _casckit_check("${value}" "^[0-9a-f]+$" "${what}")
     _casckit_check("${length}" "^32$" "length of ${what}")
+endfunction()
+
+# The KnownBuilds of the file for each product, in known_<product>. Those of a
+# product without a list go to the first one.
+function(_casckit_read_known txt_path products)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${txt_path}")
+    list(GET products 0 first)
+    set(states needs-mirror NeedsMirror incomplete Incomplete gone Gone
+        encrypted Encrypted old-format OldFormat)
+    file(STRINGS "${txt_path}" lines REGEX "^[^#]")
+    foreach(line IN LISTS lines)
+        if(NOT line MATCHES "^([a-z0-9]+) ([0-9]+) ([0-9.]+) ([a-z-]+)(( [0-9a-f]+)*)$")
+            message(FATAL_ERROR "${txt_path}: unexpected line '${line}'")
+        endif()
+        set(product "${CMAKE_MATCH_1}")
+        set(build "${CMAKE_MATCH_2}")
+        set(version "${CMAKE_MATCH_3}")
+        set(state "${CMAKE_MATCH_4}")
+        string(STRIP "${CMAKE_MATCH_5}" keys)
+        list(FIND states "${state}" at)
+        if(at EQUAL -1)
+            message(FATAL_ERROR "${txt_path}: unknown state '${state}'")
+        endif()
+        math(EXPR at "${at} + 1")
+        list(GET states ${at} state)
+        set(configs "")
+        if(NOT keys STREQUAL "")
+            string(REPLACE " " ";" keys "${keys}")
+            foreach(key IN LISTS keys)
+                _casckit_check_key("${key}" "${txt_path}: a key of ${build}")
+                string(APPEND configs "\"${key}\", ")
+            endforeach()
+        endif()
+        set(target "${product}")
+        if(NOT product IN_LIST products)
+            set(target "${first}")
+        endif()
+        string(APPEND known_${target} "    {${build}, \"${version}\", KnownState::${state}, "
+                                      "{${configs}}, \"${product}\"},\n")
+    endforeach()
+    foreach(product IN LISTS products)
+        set(known_${product} "${known_${product}}" PARENT_SCOPE)
+    endforeach()
 endfunction()
 
 # The PinLists of one file, in the variable out_var.
@@ -56,6 +101,14 @@ function(_casckit_read_pins json_path out_var)
     set(out "")
     string(JSON count LENGTH "${json}" products)
     math(EXPR last "${count} - 1")
+    set(products "")
+    foreach(i RANGE ${last})
+        string(JSON product GET "${json}" products ${i} product)
+        list(APPEND products "${product}")
+        set(known_${product} "")
+    endforeach()
+    string(REGEX REPLACE "\\.json$" "-known.txt" known_path "${json_path}")
+    _casckit_read_known("${known_path}" "${products}")
     foreach(i RANGE ${last})
         string(JSON product GET "${json}" products ${i} product)
         _casckit_check("${product}" "^[a-z0-9_]+$" "${json_path}: product")
@@ -71,7 +124,7 @@ function(_casckit_read_pins json_path out_var)
             _casckit_check_key("${key}" "${json_path}: build_config of ${build}")
             string(APPEND out "    {${build}, \"${version}\", \"${key}\"},\n")
         endforeach()
-        string(APPEND out "},\n{\n${cdns}}},\n")
+        string(APPEND out "},\n{\n${cdns}},\n{\n${known_${product}}}},\n")
     endforeach()
 
     set(${out_var} "${out}" PARENT_SCOPE)

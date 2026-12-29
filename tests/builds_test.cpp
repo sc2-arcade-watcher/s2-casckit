@@ -68,6 +68,31 @@ TEST_CASE("builds --product lists one product") {
     CHECK(w.fake.requests.size() == 1);
 }
 
+TEST_CASE("builds --all lists what Blizzard no longer offers too, and says how it is") {
+    World w;
+    w.pins[0].known = {{280, "5.0.0.280", KnownState::NeedsMirror, {std::string(32, '1')}, "s2"},
+                       {190, "5.0.0.190", KnownState::Incomplete, {std::string(32, '2')}, "s2"},
+                       {180, "5.0.0.180", KnownState::Gone, {std::string(32, '3')}, "s2"},
+                       {170, "5.0.0.170", KnownState::Encrypted, {std::string(32, '4')}, "s2v"},
+                       {90, "1.0.0.90", KnownState::OldFormat, {}, "s2"}};
+    CHECK(w.run({"--product", "s2"}) == ExitOk);
+    CHECK(w.out.str() == "s2 (global)\n  5.0.0.300  live\n  5.0.0.200\n");
+    CHECK(w.run({"--product", "s2", "--all"}) == ExitOk);
+    CHECK(w.out.str() == "s2 (global)\n"
+                         "  5.0.0.300  live\n"
+                         "  5.0.0.280  needs a mirror\n"
+                         "  5.0.0.200\n"
+                         "  5.0.0.190  needs a mirror, incomplete\n"
+                         "  5.0.0.180  not available\n"
+                         "  5.0.0.170  s2v, encrypted\n"
+                         "  1.0.0.90   older format\n");
+    CHECK(w.run({"--product", "s2", "--all", "--json"}) == ExitOk);
+    CHECK(w.out.str().starts_with(
+        "[{\"product\":\"s2\",\"build\":300,\"version\":\"5.0.0.300\",\"live\":true,"
+        "\"state\":\"offered\"},{\"product\":\"s2\",\"build\":280,\"version\":\"5.0.0.280\","
+        "\"live\":false,\"state\":\"needs-mirror\"},"));
+}
+
 TEST_CASE("builds without the version server has its own list") {
     World w;
     w.fake.downHosts = {"us.version.battle.net"};
@@ -80,10 +105,14 @@ TEST_CASE("builds --json") {
     World w;
     CHECK(w.run({"--json"}) == ExitOk);
     CHECK(w.out.str() ==
-          "[{\"product\":\"s2\",\"build\":300,\"version\":\"5.0.0.300\",\"live\":true},"
-          "{\"product\":\"s2\",\"build\":200,\"version\":\"5.0.0.200\",\"live\":false},"
-          "{\"product\":\"s2c\",\"build\":310,\"version\":\"5.0.0.310\",\"live\":true},"
-          "{\"product\":\"s2c\",\"build\":250,\"version\":\"5.0.0.250\",\"live\":false}]\n");
+          "[{\"product\":\"s2\",\"build\":300,\"version\":\"5.0.0.300\",\"live\":true,"
+          "\"state\":\"offered\"},"
+          "{\"product\":\"s2\",\"build\":200,\"version\":\"5.0.0.200\",\"live\":false,"
+          "\"state\":\"offered\"},"
+          "{\"product\":\"s2c\",\"build\":310,\"version\":\"5.0.0.310\",\"live\":true,"
+          "\"state\":\"offered\"},"
+          "{\"product\":\"s2c\",\"build\":250,\"version\":\"5.0.0.250\",\"live\":false,"
+          "\"state\":\"offered\"}]\n");
 }
 
 TEST_CASE("builds arguments") {

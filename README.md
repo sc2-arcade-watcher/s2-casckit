@@ -54,6 +54,13 @@ Lists the builds that `install` and `update` take with `--product` and `--build`
 still offered at the end of 2026. The oldest of StarCraft II is 5.0.2.81102, and 4.13.0.80669 of the test client, both from
 2020. `--json` prints JSON.
 
+`--all` adds the builds that Blizzard no longer offers, as far as they are known (more than 600), and says how it stands with
+each: *needs a mirror* (`install --mirror`, for those who have copies of its files), *needs a mirror, incomplete* (the same, but
+the map editor or another file that the game may do without is gone), *not available* (no copy of something it needs is known),
+*encrypted* or *older format* (from before StarCraft II 3.0; casckit cannot install those). The lists are
+[`pins/sc2-known.txt`](pins/sc2-known.txt) and [`pins/hero-known.txt`](pins/hero-known.txt), as of December 2026. They hold keys
+only; casckit neither offers the files nor says where they are, and an install checks what is really there.
+
 ### `casckit resolve`
 
 ```

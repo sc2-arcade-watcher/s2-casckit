@@ -532,3 +532,42 @@ TEST_CASE("reopenBuild refuses what is not a config key") {
     CHECK(r.error().code == ExitBuildNotUsable);
     CHECK(w.fake.requests.empty());
 }
+
+TEST_CASE("resolve --build takes a build that Blizzard no longer offers if its configs can be had") {
+    World w;
+    const Build old = makeBuild("B150", key('a'));
+    const auto know = [&](KnownState state, std::vector<std::string> configs) {
+        w.pins[0].known = {{150, "5.0.0.150", state, std::move(configs), "s2"}};
+        return w.resolve(forBuild(150));
+    };
+    SECTION("one of two") {
+        w.put("two.test", "config", old.buildKey, "", old.buildText);
+        const auto r = know(KnownState::NeedsMirror, {key('7'), old.buildKey});
+        REQUIRE(r);
+        CHECK(r->build == 150u);
+        CHECK(r->version == "5.0.0.150");
+        CHECK(r->buildConfig == old.buildKey);
+        CHECK(r->cdnConfig == w.live.cdnKey);
+        CHECK_FALSE(r->live);
+        CHECK(know(KnownState::Gone, {old.buildKey})); // The list can be out of date.
+    }
+    SECTION("or says why not") {
+        const auto message = [&](KnownState state, std::vector<std::string> configs) {
+            const auto r = know(state, std::move(configs));
+            REQUIRE_FALSE(r);
+            CHECK(r.error().code == ExitBuildNotUsable);
+            return r.error().message;
+        };
+        CHECK(contains(message(KnownState::NeedsMirror, {old.buildKey}), "--mirror"));
+        CHECK(contains(message(KnownState::Gone, {old.buildKey}), "no copy"));
+        CHECK(contains(message(KnownState::Gone, {}), "no copy"));
+        CHECK(contains(message(KnownState::Encrypted, {old.buildKey}), "encrypted"));
+        CHECK(contains(message(KnownState::OldFormat, {}), "older format"));
+    }
+    SECTION("a server that is down is something else") {
+        w.fake.downHosts = {"one.test", "two.test", "plain.test"};
+        const auto r = know(KnownState::NeedsMirror, {old.buildKey});
+        REQUIRE_FALSE(r);
+        CHECK(r.error().code == ExitNetwork);
+    }
+}

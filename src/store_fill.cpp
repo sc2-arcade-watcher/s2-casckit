@@ -183,6 +183,8 @@ std::expected<std::vector<std::string>, ResolveError> dropMissing(
             text += (i > 0 ? ", " : "") + missing[i];
         if (missing.size() > kMost)
             text += " and others";
+        if (!http.mirror())
+            text += ". A folder with copies can be given with --mirror";
         return std::unexpected(ResolveError{ExitBuildNotUsable, std::move(text)});
     }
     std::erase_if(needed.programs, [&](const ClientFile& file) {

@@ -34,6 +34,54 @@ TEST_CASE("the built-in lists have the products of both games") {
         CHECK(list("herot").find(build));
 }
 
+TEST_CASE("the built-in lists know builds that Blizzard no longer offers") {
+    const auto& lists = casckit::builtInPins();
+    const auto find = [&](std::string_view product, std::uint32_t build) {
+        const auto it = std::ranges::find(lists, product, &PinList::product);
+        REQUIRE(it != lists.end());
+        return it->findKnown(build);
+    };
+    REQUIRE(find("s2", 92440));
+    CHECK(find("s2", 92440)->state == casckit::KnownState::NeedsMirror);
+    CHECK(find("s2", 92440)->version == "5.0.13.92440");
+    CHECK(find("s2", 92440)->buildConfigs ==
+          std::vector<std::string>{"6b36ffd0acf5bf1cd8c3e289be78d120"});
+    CHECK(find("s2", 39117)->state == casckit::KnownState::NeedsMirror);
+    CHECK(find("s2", 16117)->state == casckit::KnownState::OldFormat);
+    CHECK(find("s2", 95530)->state == casckit::KnownState::Encrypted);
+    CHECK(find("s2", 95530)->product == "s2v");
+    CHECK(find("s2", 98745) == nullptr); // Offered.
+    CHECK(find("s2t", 87485)->state == casckit::KnownState::Gone);
+    CHECK(find("s2c", 95435));
+    CHECK(find("hero", 70200)->buildConfigs.size() == 2u);
+    CHECK(find("hero", 80702)->state == casckit::KnownState::NeedsMirror);
+
+    std::size_t count = 0;
+    std::set<std::string> configs;
+    for (const PinList& list : lists) {
+        INFO(list.product);
+        for (const casckit::Pin& pin : list.builds)
+            configs.insert(pin.buildConfig);
+        for (std::size_t i = 0; i < list.known.size(); ++i) {
+            const casckit::KnownBuild& known = list.known[i];
+            INFO(known.build);
+            ++count;
+            CHECK(list.find(known.build) == nullptr);
+            CHECK_FALSE(known.version.empty());
+            if (i > 0)
+                CHECK(list.known[i - 1].build > known.build);
+            for (const std::string& key : known.buildConfigs) {
+                CHECK(casckit::isHexKey(key));
+                CHECK(configs.insert(key).second);
+            }
+            if (known.state == casckit::KnownState::NeedsMirror ||
+                known.state == casckit::KnownState::Incomplete)
+                CHECK_FALSE(known.buildConfigs.empty());
+        }
+    }
+    CHECK(count > 550);
+}
+
 TEST_CASE("every built-in list is well formed and newest first") {
     std::set<std::string> configs;
     for (const PinList& list : casckit::builtInPins()) {
