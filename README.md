@@ -51,7 +51,8 @@ s2t (public test)
 ```
 
 Lists the builds that `install` and `update` take with `--product` and `--build`: the live ones, and older ones that Blizzard
-still offered at the end of 2026. The oldest of StarCraft II is 5.0.2.81102, from 2020. `--json` prints JSON.
+still offered at the end of 2026. The oldest of StarCraft II is 5.0.2.81102, and 4.13.0.80669 of the test client, both from
+2020. `--json` prints JSON.
 
 ### `casckit resolve`
 

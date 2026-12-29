@@ -5,6 +5,7 @@
       "product": "s2",
       "builds": [
         { "build": 98745, "version": "5.0.17.98745", "build_config": "7a5f5cc89bdea88ce578d43e6834dd26" },
+        { "build": 98725, "version": "5.0.17.98725", "build_config": "fc8bb118dde9ed72ca73d2e452f7e464" },
         { "build": 98310, "version": "5.0.17.98310", "build_config": "1d231af579faf03e61a364722a3b87b4" },
         { "build": 97563, "version": "5.0.16.97563", "build_config": "5bc8dcc1fade3a320c12936586b7c0ed" },
         { "build": 97425, "version": "5.0.16.97425", "build_config": "b99e6a62684f31564da896ad8c4070cd" },
@@ -31,7 +32,8 @@
         { "build": 93139, "version": "5.0.14.93139", "build_config": "9484442214795712fe3cee8683379401" },
         { "build": 93053, "version": "5.0.14.93053", "build_config": "913c99a48b247af3c8804d89e4387147" },
         { "build": 91959, "version": "5.0.13.91959", "build_config": "b451d54f53fd671b5e3323943d2ee272" },
-        { "build": 91046, "version": "5.0.12.91046", "build_config": "8739d3726f988173fdae77550f2bd186" }
+        { "build": 91046, "version": "5.0.12.91046", "build_config": "8739d3726f988173fdae77550f2bd186" },
+        { "build": 80669, "version": "4.13.0.80669", "build_config": "c5c2632277e763104d8c4fa5025b4a87" }
       ]
     },
     {

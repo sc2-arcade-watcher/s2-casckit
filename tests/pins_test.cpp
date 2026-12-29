@@ -20,13 +20,18 @@ TEST_CASE("the built-in lists have the products of both games") {
     };
     CHECK(list("s2").find(98745)->version == "5.0.17.98745");
     CHECK(list("s2").find(98745)->buildConfig == "7a5f5cc89bdea88ce578d43e6834dd26");
+    CHECK(list("s2").find(98725));
     CHECK(list("s2").find(81102));
     CHECK(list("s2t").find(98274));
+    CHECK(list("s2t").find(80669));
     CHECK(list("s2c").find(98370)->buildConfig == "bb10ee62e9cf3678dfa74233d5657757");
     CHECK(list("s2c").find(98311));
     CHECK(list("s2c").find(98745) == nullptr);
     CHECK(list("hero").find(98858)->buildConfig == "6771afb0d195e1fc304d352fb00613c9");
-    CHECK(list("herot").find(98674));
+    for (const unsigned build : {98785u, 98746u, 98348u})
+        CHECK(list("hero").find(build));
+    for (const unsigned build : {98674u, 98644u, 98217u})
+        CHECK(list("herot").find(build));
 }
 
 TEST_CASE("every built-in list is well formed and newest first") {
