@@ -46,8 +46,8 @@ missing.
                           offline (nowhere, the default) or blizzard
   --text-locale <l>       language of texts, such as enUS (default: enUS)
   --asset-locale <l>      language of voices (default: enUS)
-  --product <p>           s2 (global), s2t (public test) or s2c (China, the
-                          default); hero or herot (public test) for Heroes of
+  --product <p>           s2 (global, the default), s2t (public test) or s2c
+                          (China); hero or herot (public test) for Heroes of
                           the Storm
   --build <n>             this build of the product instead of the live one;
                           'casckit builds' lists them

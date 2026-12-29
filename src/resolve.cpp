@@ -23,8 +23,8 @@ configs match their keys, otherwise the newest build pinned in this program.
 
   --build <n>             this build; it must be live or pinned
   --cdn-region <r>        content servers to use: us, eu, kr, tw, cn (default: us)
-  --product <p>           s2 (global), s2t (public test) or s2c (China, the
-                          default); hero or herot (public test) for Heroes of
+  --product <p>           s2 (global, the default), s2t (public test) or s2c
+                          (China); hero or herot (public test) for Heroes of
                           the Storm
   --version-region <r>    row of the version list to read (default: us, and cn
                           for s2c)

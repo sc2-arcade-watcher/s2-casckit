@@ -30,9 +30,9 @@ enum ExitCode : int {
 };
 
 struct ResolveOptions {
-    std::string product = "s2c";
+    std::string product = "s2";
     bool productGiven = false;        ///< Otherwise it is the default.
-    std::string versionRegion = "cn"; ///< Row of `versions`.
+    std::string versionRegion = "us"; ///< Row of `versions`.
     std::string cdnRegion = "us";     ///< Row of `cdns`. All regions serve the same files.
     std::optional<std::uint32_t> build;
     bool json = false;

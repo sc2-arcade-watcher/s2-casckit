@@ -12,7 +12,7 @@ Heroes of the Storm too.
 
 ## What it is — and is not
 
-- **Three products.** casckit installs the client that Blizzard publishes for China (`s2c`, the default), the global one (`s2`)
+- **Three products.** casckit installs the global client (`s2`, the default), the one that Blizzard publishes for China (`s2c`)
   or the one of the public test (`s2t`), each in any language. Logging in with the unmodified client has not been tested with
   any of them; an English client of the China product does not offer the China region.
 - **Heroes of the Storm as well.** It has the same engine and formats: `hero` is the global product, `herot` the public test.
@@ -57,9 +57,9 @@ still offered at the end of 2026. The oldest of StarCraft II is 5.0.2.81102, fro
 
 ```
 $ casckit resolve
-product       s2c (China)
-build         5.0.17.98370 (live)
-build config  bb10ee62e9cf3678dfa74233d5657757
+product       s2 (global)
+build         5.0.17.98745 (live)
+build config  7a5f5cc89bdea88ce578d43e6834dd26
 CDN config    de36748846d0782e2463277e452e8e1b (149 archives)
 server        https://level3.ssl.blizzard.com/tpr/sc2
 server        https://us.cdn.blizzard.com/tpr/sc2
@@ -74,18 +74,19 @@ lists the other options and the exit codes.
 
 ```
 $ casckit install --dry-run
-product       s2c (China)
-build         5.0.17.98370 (live)
+product       s2 (global)
+build         5.0.17.98745 (live)
 locales       enUS texts, enUS voices
-game data     189678 files of 1100 packages, 26246.5 MB
-programs      124 files, 363.6 MB
-to download   26562.8 MB
+game data     189659 files of 1100 packages, 26245.5 MB
+programs      124 files, 343.0 MB
+to download   26986.3 MB
 ```
 
 `casckit install <folder>` downloads the client into a new or empty folder: the programs, that is `Versions`, `Support64` and
 `Support/BlizzardBrowser`, and the game data that the client needs to start offline, for one language of texts and one of
-voices (`--text-locale`, `--asset-locale`). `--product s2` takes the global client instead of the one for China, and `--build`
-an older [build](#casckit-builds). `--dry-run` only shows what that is. At least 1 GiB must stay free.
+voices (`--text-locale`, `--asset-locale`). `--product s2c` takes the client for China instead of the global one, and `--build`
+an older [build](#casckit-builds). `--dry-run` only shows what that is; the download includes small gaps between files in
+Blizzard's archives. At least 1 GiB must stay free.
 
 If it is interrupted, run it again with the same folder. It goes on with the same build and languages, which it keeps in
 `casckit-install.txt`, and downloads only what is missing. A finished install is never changed; `casckit update` does that.
@@ -108,8 +109,9 @@ added to such a folder later.
 
 `casckit update <folder>` brings an install that casckit made to the live build, or to the one named with `--build`, which
 can also be an older one. It downloads only what the install lacks; languages, product and `--servers` stay as they were.
-With `--product` it changes the product: most files are the same in all of them. Close the
-game first: only on Windows does casckit notice that it is running.
+With `--product` it changes the product: most files are the same in all of them. An install made by casckit 0.1.0, which
+had China as the default, stays with China until then. Close the game first: only on Windows does casckit notice that it is
+running.
 
 `.build.info`, which names the build, is replaced last. If the update is interrupted, the install still has its old build;
 run the command again to go on. Data of the old build is not deleted, so the folder grows with every update.

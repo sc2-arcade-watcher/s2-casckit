@@ -40,6 +40,16 @@ inline bool contains(const std::string& text, std::string_view part) {
     return text.find(part) != std::string::npos;
 }
 
+/// Take the product out of the marker in @p folder, as in one of an early install.
+inline void forgetProduct(const fs::path& folder) {
+    const fs::path file = folder / "casckit-install.txt";
+    std::string text = textOf(readFile(file));
+    const std::size_t line = text.find("product = ");
+    REQUIRE(line != std::string::npos);
+    text.erase(line, text.find('\n', line) + 1 - line);
+    std::ofstream(file, std::ios::binary) << text;
+}
+
 /// Enough game files for a store, which needs one in each of 16 .idx buckets.
 constexpr int kEnough = 300;
 
@@ -166,7 +176,7 @@ struct World {
         fake.answers[url("config", cdnKey)] = {FakeHttp::ok(cdn)};
         fake.answers[url("config", buildKey)] = {FakeHttp::ok(build)};
         if (pins.empty())
-            pins = {{"s2c", {}, {}, {{"us", {"tpr/x", {kHost}}}}}};
+            pins = {{"s2", {}, {}, {{"us", {"tpr/x", {kHost}}}}}};
         pins[0].cdnConfig = cdnKey;
         pins[0].builds.insert(pins[0].builds.begin(),
                               {number, "5.0.0." + std::to_string(number), buildKey});
@@ -191,7 +201,7 @@ struct World {
     }
 
     /// Let the version server name pinned build @p number as the live one.
-    void setLive(std::uint32_t number, const std::string& product = "s2c") {
+    void setLive(std::uint32_t number, const std::string& product = "s2") {
         const Pin& pin = *std::ranges::find(pins, product, &PinList::product)->find(number);
         const std::string region = product == "s2c" ? "cn" : "us";
         const std::string address =

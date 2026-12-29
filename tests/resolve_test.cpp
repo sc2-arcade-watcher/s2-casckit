@@ -18,8 +18,8 @@ using Args = std::vector<std::string_view>;
 
 namespace {
 
-const std::string kVersions = "https://us.version.battle.net/v2/products/s2c/versions";
-const std::string kCdns = "https://us.version.battle.net/v2/products/s2c/cdns";
+const std::string kVersions = "https://us.version.battle.net/v2/products/s2/versions";
+const std::string kCdns = "https://us.version.battle.net/v2/products/s2/cdns";
 
 std::string key(char c) {
     return std::string(32, c);
@@ -73,7 +73,7 @@ struct World {
                 put(host, "data", key(c), ".index", "index");
         }
         const Cdn us{"tpr/x", {"https://one.test", "https://two.test"}};
-        pins = {{"s2c",
+        pins = {{"s2",
                  pin200.cdnKey,
                  {{200, "5.0.0.200", pin200.buildKey}, {100, "5.0.0.100", pin100.buildKey}},
                  {{"us", us}}}};
@@ -85,7 +85,7 @@ struct World {
     static std::string versions(const std::string& build, const std::string& cdn,
                                 int number = 300) {
         return "Region!STRING:0|BuildConfig!HEX:16|CDNConfig!HEX:16|KeyRing!HEX:16|BuildId!DEC:4|"
-               "VersionsName!String:0|ProductConfig!HEX:16\n## seqn = 1\ncn|" +
+               "VersionsName!String:0|ProductConfig!HEX:16\n## seqn = 1\nus|" +
                build + "|" + cdn + "||" + std::to_string(number) + "|5.0.0." +
                std::to_string(number) + "|" + key('9') + "\n";
     }
@@ -133,17 +133,18 @@ BuildKeys keysOf(const Build& b) {
 TEST_CASE("parseResolveArgs") {
     const auto none = parseResolveArgs({});
     REQUIRE(none);
-    CHECK(none->product == "s2c");
-    CHECK(none->versionRegion == "cn");
+    CHECK(none->product == "s2");
+    CHECK(none->versionRegion == "us");
     CHECK(none->cdnRegion == "us");
     CHECK_FALSE(none->build);
     CHECK_FALSE(none->productGiven);
 
     // Each product is listed for its own region.
-    const auto global = parseResolveArgs({"--product", "s2"});
-    REQUIRE(global);
-    CHECK(global->productGiven);
-    CHECK(global->versionRegion == "us");
+    const auto china = parseResolveArgs({"--product", "s2c"});
+    REQUIRE(china);
+    CHECK(china->productGiven);
+    CHECK(china->versionRegion == "cn");
+    CHECK(parseResolveArgs({"--product", "s2"})->productGiven);
     CHECK(parseResolveArgs({"--version-region", "eu", "--product", "s2"})->versionRegion == "eu");
     const auto unknown = parseResolveArgs({"--product", "wow"});
     REQUIRE_FALSE(unknown);
@@ -209,8 +210,8 @@ TEST_CASE("resolve falls back to the newest pin and says why") {
         expected = "connection refused";
     }
     SECTION("no row for the region") {
-        w.fake.answers[kVersions] = {FakeHttp::ok("Region!STRING:0|BuildConfig!HEX:16\nus|x\n")};
-        expected = "cn";
+        w.fake.answers[kVersions] = {FakeHttp::ok("Region!STRING:0|BuildConfig!HEX:16\ncn|x\n")};
+        expected = "region us";
     }
     SECTION("answer is not a table") {
         w.fake.answers[kVersions] = {FakeHttp::ok("<html></html>")};
@@ -317,7 +318,7 @@ TEST_CASE("an unknown CDN region is a usage error") {
 TEST_CASE("resolve prints text") {
     World w;
     CHECK(w.run({}) == ExitOk);
-    CHECK(contains(w.out.str(), "product       s2c (China)\n"));
+    CHECK(contains(w.out.str(), "product       s2 (global)\n"));
     CHECK(contains(w.out.str(), "300"));
     CHECK(contains(w.out.str(), w.live.buildKey));
     CHECK(w.err.str().empty());
@@ -331,7 +332,7 @@ TEST_CASE("resolve prints text") {
 TEST_CASE("resolve --json prints one object") {
     World w;
     CHECK(w.run({"--json"}) == ExitOk);
-    CHECK(w.out.str() == "{\"product\":\"s2c\",\"source\":\"live\",\"reason\":null,\"build\":300,"
+    CHECK(w.out.str() == "{\"product\":\"s2\",\"source\":\"live\",\"reason\":null,\"build\":300,"
                          "\"version\":\"5.0.0.300\",\"build_config\":\"" +
                              w.live.buildKey + "\",\"cdn_config\":\"" + w.live.cdnKey +
                              "\",\"cdn\":{\"path\":\"tpr/x\",\"servers\":[\"https://one.test\","
@@ -341,7 +342,7 @@ TEST_CASE("resolve --json prints one object") {
 TEST_CASE("resolve --json escapes the reason") {
     World w;
     w.fake.answers[kVersions] = {
-        FakeHttp::ok("Region!STRING:0|BuildConfig!HEX:16\ncn|a\"b\\c\x01\n")};
+        FakeHttp::ok("Region!STRING:0|BuildConfig!HEX:16\nus|a\"b\\c\x01\n")};
     CHECK(w.run({"--json"}) == ExitOk);
     CHECK(contains(w.out.str(), "a\\\"b\\\\c\\u0001"));
 }
@@ -418,7 +419,7 @@ TEST_CASE("resolve --check-pin --json") {
     World w;
     w.drop(key('b'));
     CHECK(w.run({"--check-pin", "--json", "--build", "200"}) == ExitBuildNotUsable);
-    CHECK(w.out.str() == "{\"product\":\"s2c\",\"builds\":1,\"checked\":4,\"missing\":[\"archive "
+    CHECK(w.out.str() == "{\"product\":\"s2\",\"builds\":1,\"checked\":4,\"missing\":[\"archive "
                          "index " +
                              key('b') + "\"],\"unreachable\":[],\"not_listed\":null}\n");
     w.out.str("");
@@ -431,7 +432,7 @@ TEST_CASE("reopenBuild opens an unpinned build while another is live") {
     w.pins.front().builds.clear();
     const auto r = reopenBuild(w.http, {}, keysOf(w.pin100), w.pins);
     REQUIRE(r);
-    CHECK(r->product == "s2c");
+    CHECK(r->product == "s2");
     CHECK_FALSE(r->live);
     CHECK(r->reason.empty());
     CHECK(r->build == 100);

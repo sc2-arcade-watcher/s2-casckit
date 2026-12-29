@@ -196,11 +196,11 @@ TEST_CASE("install writes a whole store") {
 
 TEST_CASE("install --product takes the builds of that product, and goes on with it") {
     World w(kEnough);
-    w.moveTo("s2");
-    w.setLive(300, "s2");
-    CHECK(w.run({"--dry-run"}) != ExitOk); // China has none here.
-    REQUIRE(w.run({"--dry-run", "--product", "s2"}) == ExitOk);
-    CHECK(contains(w.out.str(), "product       s2 (global)\n"));
+    w.moveTo("s2c");
+    w.setLive(300, "s2c");
+    CHECK(w.run({"--dry-run"}) != ExitOk); // The global product has none here.
+    REQUIRE(w.run({"--dry-run", "--product", "s2c"}) == ExitOk);
+    CHECK(contains(w.out.str(), "product       s2c (China)\n"));
     CHECK(contains(w.out.str(), "5.0.0.300 (live)"));
 
     const TempFolder folder;
@@ -208,13 +208,17 @@ TEST_CASE("install --product takes the builds of that product, and goes on with 
     const std::string exe = World::blobUrl(w.eKeyOf["the program"]);
     const auto answer = w.fake.answers[exe];
     w.fake.answers.erase(exe);
-    CHECK(w.run({target, "--product", "s2"}) != ExitOk);
+    CHECK(w.run({target, "--product", "s2c"}) != ExitOk);
     w.fake.answers[exe] = answer;
+    SECTION("which its marker names") {}
+    SECTION("which the marker of an early install does not name") {
+        forgetProduct(folder.path);
+    }
     const int code = w.run({target});
     INFO(w.out.str() << w.err.str());
     REQUIRE(code == ExitOk);
-    CHECK(contains(w.out.str(), "product       s2 (global)\n"));
-    CHECK(contains(textOf(readFile(folder.path / "casckit-install.txt")), "product = s2\n"));
+    CHECK(contains(w.out.str(), "product       s2c (China)\n"));
+    CHECK(readMarker(folder.path)->product == "s2c");
 }
 
 TEST_CASE("Heroes of the Storm has its own data folder and program") {
@@ -275,7 +279,7 @@ TEST_CASE("install --servers blizzard names the region's servers for the client"
     const std::string target = folder.path.string();
     const Args args{target, "--servers", "blizzard", "--no-verify"};
     SECTION("as the version server lists them") {
-        w.fake.answers["https://us.version.battle.net/v2/products/s2c/cdns"] = {FakeHttp::ok(
+        w.fake.answers["https://us.version.battle.net/v2/products/s2/cdns"] = {FakeHttp::ok(
             "Name!STRING:0|Path!STRING:0|Hosts!STRING:0|Servers!STRING:0\n"
             "us|tpr/x|one.test two.test|http://one.test/?maxhosts=4 http://two.test/?maxhosts=4 "
             "https://one.test/?maxhosts=4&fallback=1\n")};
@@ -356,10 +360,10 @@ TEST_CASE("install goes on where it stopped") {
         for (const Args& args : {Args{target, "--text-locale", "enUS"},
                                  Args{target, "--asset-locale", "deDE"},
                                  Args{target, "--build", "299"},
-                                 Args{target, "--product", "s2"}}) {
+                                 Args{target, "--product", "s2c"}}) {
             CHECK(w.run(args) == ExitFolder);
             CHECK(contains(w.err.str(),
-                           "build 300 of s2c (China) with deDE texts and enUS voices"));
+                           "build 300 of s2 (global) with deDE texts and enUS voices"));
         }
         CHECK(w.fake.requests.empty());
     }
