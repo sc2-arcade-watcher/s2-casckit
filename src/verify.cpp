@@ -8,6 +8,8 @@
 #include <ostream>
 #include <system_error>
 
+#include "build_files.h"
+#include "install_folder.h"
 #include "output.h"
 #include "product.h"
 
@@ -104,6 +106,26 @@ void printJson(const casc::StoreVerifyReport& report, ExitCode code, std::size_t
     out << "]}\n";
 }
 
+/// The library does not look at this file, but the client does not start without it. For an install
+/// of casckit only.
+void checkPatchConfig(const fs::path& folder, const std::string& dataFolder,
+                      casc::StoreVerifyReport& report) {
+    const auto installed = readInstalled(folder);
+    if (!installed)
+        return;
+    const auto build = readLocalConfig(folder, installed->buildConfig);
+    if (!build || build->words("patch-config").empty())
+        return;
+    if (const auto key = missingPatchConfig(folder, *build))
+        report.problems.push_back({casc::StoreProblemKind::ConfigMissing,
+                                   dataFolder + "/config/" + key->substr(0, 2) + "/" +
+                                       key->substr(2, 2) + "/" + *key,
+                                   "the patch config is missing or damaged; 'casckit update' "
+                                   "with the installed build brings it back"});
+    else
+        ++report.configs;
+}
+
 } // namespace
 
 std::expected<VerifyOptions, std::string> parseVerifyArgs(
@@ -191,9 +213,10 @@ ExitCode verifyFolder(const fs::path& folder, bool json, bool progress, std::ost
         return true;
     };
     const std::u8string name = folder.u8string();
-    const casc::StoreVerifyReport report =
+    casc::StoreVerifyReport report =
         casc::verifyStore(std::string(name.begin(), name.end()), how);
     line.clear();
+    checkPatchConfig(folder, how.dataFolder, report);
 
     ExitCode code = verdict(report);
     // The library calls a store without this folder unreadable.

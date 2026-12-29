@@ -18,6 +18,9 @@ struct Cdn {
     /// their options. Empty if the version server did not say.
     std::string clientHosts = {};
     std::string clientServers = {};
+    /// `http://host`, no trailing slash. They still have some files that the others dropped, but are
+    /// only good for files that can be checked.
+    std::vector<std::string> plainServers = {};
 };
 
 struct Pin {

@@ -109,10 +109,17 @@ std::expected<void, FetchError> HttpClient::getAll(
 void HttpClient::spread(
     const std::vector<const std::vector<std::string>*>& files,
     const std::function<bool(std::size_t, const std::vector<std::string>&)>& work) {
+    // Servers without https come last and are only for what the others lack.
+    const auto preferred = [](const std::vector<std::string>& urls) {
+        const auto count = std::ranges::find_if(urls, [](const std::string& url) {
+                               return url.starts_with("http://");
+                           }) - urls.begin();
+        return count > 0 ? count : std::ssize(urls);
+    };
     std::set<std::string> hosts;
     for (const auto* urls : files)
-        for (const std::string& url : *urls)
-            hosts.insert(urlHost(url));
+        for (std::ptrdiff_t i = 0; i < preferred(*urls); ++i)
+            hosts.insert(urlHost((*urls)[static_cast<std::size_t>(i)]));
 
     std::atomic<std::size_t> next = 0;
     std::atomic<bool> stop = false;
@@ -120,9 +127,10 @@ void HttpClient::spread(
         for (std::size_t i = next++; i < files.size() && !stop; i = next++) {
             // Start each file at another host, so that all of them share the load.
             std::vector<std::string> urls = *files[i];
-            if (!urls.empty())
-                std::ranges::rotate(urls,
-                                    urls.begin() + static_cast<std::ptrdiff_t>(i % urls.size()));
+            if (const std::ptrdiff_t count = preferred(urls); count > 0)
+                std::ranges::rotate(urls.begin(),
+                                    urls.begin() + static_cast<std::ptrdiff_t>(i) % count,
+                                    urls.begin() + count);
             if (!work(i, urls))
                 stop = true;
         }

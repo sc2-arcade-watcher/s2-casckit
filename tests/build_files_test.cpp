@@ -218,6 +218,43 @@ TEST_CASE("configBlobs reports fields that are missing, not keys or not in the t
     CHECK(contains(run(required() + "download = " + hex(9)), "lacks the download manifest"));
 }
 
+TEST_CASE("dropLost takes out the size and patch lists that no server has") {
+    World w;
+    BuildFiles files = w.open();
+    const ConfigText text =
+        config(required() + "download = " + hex(3) + " " + hex(13) + "\nsize = " + hex(5) + " " +
+               hex(15) + "\npatch-index = " + hex(6) + " " + hex(16) + "\n");
+    WantedBlobs wanted = *files.configBlobs(text);
+    const std::string size = World::url("data", hex(15));
+    const std::string patchIndex = World::url("data", hex(16));
+    w.fake.requests.clear();
+
+    SECTION("both are gone, and nothing else is asked for") {
+        REQUIRE(files.dropLost(text, wanted));
+        CHECK_FALSE(wanted.contains(keyNumber(15)));
+        CHECK_FALSE(wanted.contains(keyNumber(16)));
+        CHECK(wanted.contains(keyNumber(13)));
+        CHECK(files.lost() == std::vector<std::string>{"size", "patch-index"});
+        // One wrong answer is not enough.
+        CHECK(w.fake.requests == std::vector<std::string>{size, size, patchIndex, patchIndex});
+    }
+    SECTION("they are there") {
+        w.serve(size, bytesOf("x"));
+        w.fake.answers[patchIndex] = {FakeHttp::status(404), FakeHttp::ok("x")};
+        const WantedBlobs before = wanted;
+        REQUIRE(files.dropLost(text, wanted));
+        CHECK(wanted == before);
+        CHECK(files.lost().empty());
+    }
+    SECTION("the server cannot be asked") {
+        w.fake.downHosts = {"one.test"};
+        const auto done = files.dropLost(text, wanted);
+        REQUIRE_FALSE(done);
+        CHECK(done.error().code == ExitNetwork);
+        CHECK(files.lost().empty());
+    }
+}
+
 TEST_CASE("the patch manifest is downloaded as it is") {
     World w;
     BuildFiles files = w.open();
@@ -245,6 +282,21 @@ TEST_CASE("a build without a patch manifest has none") {
     CHECK(w.fake.requests.empty());
 }
 
+TEST_CASE("a patch manifest that no server has is left out") {
+    World w;
+    w.build.cdn.plainServers = {"http://plain.test"};
+    BuildFiles files = w.open();
+    const std::string address = World::url("patch", hex(50));
+    // It has no checksum, so it is not taken from a server without https.
+    w.serve("http://plain.test" + address.substr(kHost.size()), bytesOf("PA made up"));
+    w.fake.requests.clear();
+    const auto file = files.fetchPatchManifest(config("patch = " + hex(50) + "\n"));
+    REQUIRE(file);
+    CHECK_FALSE(file->has_value());
+    CHECK(files.lost() == std::vector<std::string>{"patch"});
+    CHECK(w.fake.requests == std::vector<std::string>{address, address});
+}
+
 TEST_CASE("a wrong patch manifest is an error") {
     World w;
     BuildFiles files = w.open();
@@ -266,9 +318,6 @@ TEST_CASE("a wrong patch manifest is an error") {
     }
     SECTION("a word that is not a key") {
         text = "patch = x\n";
-    }
-    SECTION("not on the server") {
-        w.fake.answers.erase(address);
     }
     SECTION("the server is down") {
         w.fake.downHosts = {"one.test"};

@@ -56,7 +56,15 @@ std::string markerText(const InstallMarker& marker) {
            "build-config = " + marker.buildConfig + "\n" +
            "cdn-config = " + marker.cdnConfig + "\n" +
            "text-locale = " + marker.textLocale + "\n" +
-           "asset-locale = " + marker.assetLocale + "\n";
+           "asset-locale = " + marker.assetLocale + "\n" +
+           (marker.leftOut.empty() ? "" : "left-out = " + marker.leftOut + "\n");
+}
+
+/// Some of the fields that BuildFiles::lost() can have.
+bool isLeftOut(std::string_view text) {
+    return !text.empty() && std::ranges::all_of(splitWords(text), [](std::string_view word) {
+        return word == "size" || word == "patch-index" || word == "patch";
+    });
 }
 
 std::expected<InstallMarker, std::string> parseMarker(std::string_view text) {
@@ -99,6 +107,8 @@ std::expected<InstallMarker, std::string> parseMarker(std::string_view text) {
     marker.cdnConfig = field("cdn-config", isHexKey);
     marker.textLocale = field("text-locale", isLocale);
     marker.assetLocale = field("asset-locale", isLocale);
+    if (countOf("left-out") > 0)
+        marker.leftOut = field("left-out", isLeftOut);
     if (!problem.empty())
         return std::unexpected(problem);
     return marker;
@@ -170,6 +180,23 @@ std::unexpected<std::string> unreadable(const std::error_code& error) {
 }
 
 } // namespace
+
+std::string writeConfig(const fs::path& folder, const std::string& dataFolder,
+                        const std::string& key, std::string_view text) {
+    const fs::path parent =
+        folder / dataFolder / "config" / key.substr(0, 2) / key.substr(2, 2);
+    const fs::path temporary = parent / (key + ".tmp");
+    std::error_code error;
+    fs::create_directories(parent, error);
+    if (!error)
+        fs::remove(temporary, error);
+    if (error || !writeFlushed(temporary, text))
+        return "cannot write config " + key;
+    fs::rename(temporary, parent / key, error);
+    if (error || !flushFolder(parent))
+        return "cannot write config " + key;
+    return {};
+}
 
 std::string writeMarker(const fs::path& folder, const InstallMarker& marker) {
     const std::string text = markerText(marker);

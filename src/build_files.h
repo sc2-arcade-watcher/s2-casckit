@@ -81,8 +81,24 @@ public:
     /// `install`; `download`, `size` and `patch-index` may be absent.
     std::expected<WantedBlobs, ResolveError> configBlobs(const ConfigText& buildConfig) const;
 
-    /// Download the file named by `patch`, or nullopt if there is none. Its key cannot be checked,
-    /// only how it begins and, if the config has `patch-size`, its size.
+    /// Take the manifests named by `size` and `patch-index` out of @p wanted if no server has them
+    /// any more, as is the case for most builds that are no longer offered. See lost().
+    std::expected<void, ResolveError> dropLost(const ConfigText& buildConfig, WantedBlobs& wanted);
+
+    /// The build config's fields whose files dropLost() and fetchPatchManifest() found to be gone.
+    const std::vector<std::string>& lost() const {
+        return lost_;
+    }
+
+    /// Download the file named by `patch-config`, or nullopt if there is none. The client reads it
+    /// at every start and does not start without it, although it never patches an install that is
+    /// complete.
+    std::expected<std::optional<RawFile>, ResolveError> fetchPatchConfig(
+        const ConfigText& buildConfig);
+
+    /// Download the file named by `patch`, or nullopt if there is none or no server has it any more.
+    /// Its key cannot be checked, only how it begins and, if the config has `patch-size`, its size.
+    /// It is therefore not taken from a server without https.
     std::expected<std::optional<RawFile>, ResolveError> fetchPatchManifest(
         const ConfigText& buildConfig);
 
@@ -116,6 +132,7 @@ private:
     Indexes indexes_;
     Body encodingBlob_;
     whiteout::storages::casc::EncodingEditor encoding_;
+    std::vector<std::string> lost_;
 };
 
 /// The program files that an install manifest lists.
@@ -129,6 +146,11 @@ std::expected<std::vector<ClientFile>, ResolveError> fetchClientFileList(
 /// A build config that the install in @p folder has, if it matches its key.
 std::expected<ConfigText, ResolveError> readLocalConfig(const std::filesystem::path& folder,
                                                         const std::string& key);
+
+/// The key of the patch config that @p buildConfig names, if the install in @p folder lacks it or
+/// has it damaged.
+std::optional<std::string> missingPatchConfig(const std::filesystem::path& folder,
+                                              const ConfigText& buildConfig);
 
 /// The program files of a build that the install in @p folder has, from the install manifest in its
 /// store.

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 
 namespace casckit {
 
@@ -21,9 +22,18 @@ struct InstallMarker {
     std::string textLocale;  ///< Four letters, such as "enUS".
     std::string assetLocale; ///< Four letters.
     std::string product = "s2c"; ///< A known one. Early installs do not name it; they are all this.
+    /// The fields of the build config whose files no server had any more, separated by spaces: some
+    /// of size, patch-index and patch.
+    std::string leftOut = {};
 
     bool operator==(const InstallMarker&) const = default;
 };
+
+/// Write a config file, which is named by its key, into the store in @p folder. One with this name
+/// is replaced.
+/// @return An empty string, or why it is not written.
+std::string writeConfig(const std::filesystem::path& folder, const std::string& dataFolder,
+                        const std::string& key, std::string_view text);
 
 /// Write casckit-install.txt into @p folder, which must be there, and flush it to the disk.
 /// @return An empty string, or why it is not written. A marker that readMarker() would refuse is

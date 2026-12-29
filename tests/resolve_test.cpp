@@ -177,6 +177,14 @@ TEST_CASE("cdnUrls") {
                                    "https://two.test/tpr/x/data/ab/cd/abcdef.index"});
 }
 
+TEST_CASE("cdnUrls has the plain-http servers last") {
+    Cdn cdn{"tpr/x", {"https://one.test"}};
+    cdn.plainServers = {"http://three.test"};
+    CHECK(cdnUrls(cdn, "data", "abcdef") ==
+          std::vector<std::string>{"https://one.test/tpr/x/data/ab/cd/abcdef",
+                                   "http://three.test/tpr/x/data/ab/cd/abcdef"});
+}
+
 TEST_CASE("resolve takes the live build and the https servers of the region") {
     World w;
     const auto r = w.resolve();
@@ -189,7 +197,23 @@ TEST_CASE("resolve takes the live build and the https servers of the region") {
     CHECK(r->cdnConfig == w.live.cdnKey);
     CHECK(r->cdn.path == "tpr/x");
     CHECK(r->cdn.servers == std::vector<std::string>{"https://one.test", "https://two.test"});
+    CHECK(r->cdn.plainServers == std::vector<std::string>{"http://plain.test"});
     CHECK(r->archives == 3);
+}
+
+TEST_CASE("the server in Korea that has no certificate of its own is asked without https") {
+    World w;
+    const std::string host = "blizzard.gcdn.cloudn.co.kr";
+    w.fake.answers[kCdns] = {FakeHttp::ok(
+        "Name!STRING:0|Path!STRING:0|Hosts!STRING:0|Servers!STRING:0|ConfigPath!STRING:0\n"
+        "kr|tpr/x|" + host + "|http://" + host + "/?maxhosts=4 https://" + host +
+        "/?maxhosts=4&fallback=1 https://one.test/?maxhosts=4|tpr/configs\n")};
+    ResolveOptions options;
+    options.cdnRegion = "kr";
+    const auto r = w.resolve(options);
+    REQUIRE(r);
+    CHECK(r->cdn.servers == std::vector<std::string>{"https://one.test"});
+    CHECK(r->cdn.plainServers == std::vector<std::string>{"http://" + host});
 }
 
 TEST_CASE("a region without a server list uses its host names") {

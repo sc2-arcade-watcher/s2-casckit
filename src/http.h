@@ -74,7 +74,8 @@ public:
     std::expected<Body, FetchError> getRange(const std::vector<std::string>& urls, ByteRange range,
                                              const Check& check = {});
 
-    /// Download many files or ranges at once, spread over the hosts. The first one that cannot be
+    /// Download many files or ranges at once, spread over the hosts. A URL with http:// is only used
+    /// if those before it fail; give these last. The first file that cannot be
     /// had ends the whole: no further download starts, and its error is returned.
     /// @param check Like Check, with the position in @p downloads. Called on several threads.
     /// @param use   Takes each body, in the order they arrive, one call at a time. It returns

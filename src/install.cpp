@@ -64,14 +64,20 @@ constexpr std::array<std::string_view, 12> kLocales = {"deDE", "enUS", "esES", "
                                                        "ptBR", "ruRU", "zhCN", "zhTW"};
 
 std::expected<void, ResolveError> dryRun(BuildFiles& files, const ResolvedBuild& build,
-                                         const Locales& locales, std::ostream& out) {
+                                         const Locales& locales, std::ostream& out,
+                                         std::ostream& err) {
     const auto needed = findNeeded(files, build, locales);
     if (!needed)
         return std::unexpected(needed.error());
     const auto programs = blobsOf(files, needed->programs);
     if (!programs)
         return std::unexpected(programs.error());
+    if (const auto config = files.fetchPatchConfig(build.buildText); !config)
+        return std::unexpected(config.error());
+    if (const auto patch = files.fetchPatchManifest(build.buildText); !patch)
+        return std::unexpected(patch.error());
     printNeeded(*needed, locales, out);
+    leftOut(files, err);
     out << "to download   "
         << megabytes(files.plan(needed->store).bytes + files.plan(*programs).bytes) << "\n";
     return {};
@@ -217,6 +223,7 @@ std::expected<void, ResolveError> installAll(HttpClient& http, InstallOptions op
     if (!newBuild)
         return std::unexpected(newBuild.error());
     printNeeded(newBuild->needed, locales, out);
+    (*marker)->leftOut = leftOut(newBuild->files, err);
 
     const auto checkSpace = [&](const casc::RawStoreWriter* writer) {
         return spaceProblem(*newBuild, writer, options.folder, environment.space);
@@ -232,6 +239,10 @@ std::expected<void, ResolveError> installAll(HttpClient& http, InstallOptions op
         return std::unexpected(writer.error());
     if (resuming)
         if (const std::string problem = checkSpace(&*writer); !problem.empty())
+            return badFolder(problem);
+    // What is left out may have changed since the earlier run.
+    if (resuming)
+        if (const std::string problem = writeMarker(options.folder, **marker); !problem.empty())
             return badFolder(problem);
 
     const BuildInfoServers servers =
@@ -362,7 +373,7 @@ int runInstall(const std::vector<std::string_view>& args, HttpClient& http,
         if (!files)
             return std::unexpected(files.error());
         if (options->dryRun)
-            return dryRun(*files, *build, options->locales, out);
+            return dryRun(*files, *build, options->locales, out, err);
         auto list = fetchClientFileList(*files, build->buildText);
         if (!list)
             return std::unexpected(list.error());

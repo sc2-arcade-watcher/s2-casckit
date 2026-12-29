@@ -243,6 +243,44 @@ std::expected<WantedBlobs, ResolveError> BuildFiles::configBlobs(
     return wanted;
 }
 
+std::expected<void, ResolveError> BuildFiles::dropLost(const ConfigText& buildConfig,
+                                                       WantedBlobs& wanted) {
+    for (const std::string field : {"size", "patch-index"}) {
+        const auto words = buildConfig.words(field);
+        const auto eKey = words.size() < 2 ? std::nullopt : keyFromHex(words[1]);
+        const auto blob = eKey ? wanted.find(*eKey) : wanted.end();
+        if (blob == wanted.end())
+            continue;
+        const auto urls = plan({*blob}).downloads.front().urls;
+        auto there = http_->probe(urls);
+        // The servers were seen to deny a file once that they had a few seconds later.
+        if (!there && there.error().failure == FetchFailure::Missing)
+            there = http_->probe(urls);
+        if (there)
+            continue;
+        if (there.error().failure != FetchFailure::Missing)
+            return std::unexpected(toError("the " + field + " manifest", there.error()));
+        wanted.erase(blob);
+        lost_.push_back(field);
+    }
+    return {};
+}
+
+std::expected<std::optional<RawFile>, ResolveError> BuildFiles::fetchPatchConfig(
+    const ConfigText& buildConfig) {
+    const auto words = buildConfig.words("patch-config");
+    if (words.empty())
+        return std::nullopt;
+    const std::string key(words[0]);
+    if (!isHexKey(key))
+        return unusable("the build config has no usable 'patch-config'");
+    auto body = http_->get(cdnUrls(*cdn_, "config", key),
+                           [&](const Body& bytes) { return md5Hex(bytes) == key; });
+    if (!body)
+        return std::unexpected(toError("patch config " + key, body.error()));
+    return RawFile{key, std::move(*body)};
+}
+
 std::expected<std::optional<RawFile>, ResolveError> BuildFiles::fetchPatchManifest(
     const ConfigText& buildConfig) {
     const auto words = buildConfig.words("patch");
@@ -262,10 +300,20 @@ std::expected<std::optional<RawFile>, ResolveError> BuildFiles::fetchPatchManife
     }
 
     const std::string key(words[0]);
-    auto body = http_->get(cdnUrls(*cdn_, "patch", key), [&](const Body& bytes) {
+    const auto looksRight = [&](const Body& bytes) {
         return bytes.size() >= 2 && bytes[0] == 'P' && bytes[1] == 'A' &&
                (!size || bytes.size() == *size);
-    });
+    };
+    Cdn cdn = *cdn_;
+    cdn.plainServers.clear();
+    const auto urls = cdnUrls(cdn, "patch", key);
+    auto body = http_->get(urls, looksRight);
+    if (!body && body.error().failure == FetchFailure::Missing)
+        body = http_->get(urls, looksRight); // As in dropLost().
+    if (!body && body.error().failure == FetchFailure::Missing) {
+        lost_.push_back("patch");
+        return std::nullopt;
+    }
     if (!body) {
         // HttpClient speaks of a key, which is not what was checked.
         if (body.error().failure == FetchFailure::Damaged)
@@ -342,6 +390,15 @@ std::expected<ConfigText, ResolveError> readLocalConfig(const std::filesystem::p
         return std::unexpected(
             ResolveError{ExitDamaged, "the build config " + key + " is missing or damaged"});
     return ConfigText::parse(std::string(text.begin(), text.end()));
+}
+
+std::optional<std::string> missingPatchConfig(const std::filesystem::path& folder,
+                                              const ConfigText& buildConfig) {
+    const auto words = buildConfig.words("patch-config");
+    if (words.empty() || !isHexKey(words[0]))
+        return std::nullopt;
+    const std::string key(words[0]);
+    return readLocalConfig(folder, key) ? std::nullopt : std::optional(key);
 }
 
 std::expected<std::vector<ClientFile>, ResolveError> installedPrograms(

@@ -70,6 +70,22 @@ struct World {
     std::vector<IndexEntry> archiveIndex;
     std::vector<IndexEntry> looseIndex;
     std::optional<casc::MndxBuilder> root;
+    std::string moreConfig; ///< Further lines for the build config.
+
+    /// Two lists that no server has, for the next build.
+    void nameLostLists() {
+        moreConfig = "size = " + toHex(keyNumber(5)) + " " + toHex(keyNumber(15)) +
+                     "\npatch-index = " + toHex(keyNumber(6)) + " " + toHex(keyNumber(16)) + "\n";
+    }
+
+    /// A patch config, for the next build. Returns its key.
+    std::string namePatchConfig() {
+        const std::string text = "patch-entry = made up\n";
+        const std::string key = md5Hex(bytesOf(text));
+        fake.answers[url("config", key)] = {FakeHttp::ok(text)};
+        moreConfig = "patch-config = " + key + "\n";
+        return key;
+    }
 
     static std::string url(const std::string& kind, const std::string& key,
                            const std::string& suffix = "") {
@@ -170,7 +186,7 @@ struct World {
             toHex(install.eKey) + "\nencoding = " + toHex(md5(table)) + " " +
             toHex(tableBlob.eKey) + "\nencoding-size = " + std::to_string(table.size()) + " " +
             std::to_string(tableBlob.bytes.size()) + "\npatch = " + patchKey +
-            "\npatch-size = 11\n";
+            "\npatch-size = 11\n" + moreConfig;
         const std::string cdnKey = md5Hex(bytesOf(cdn));
         const std::string buildKey = md5Hex(bytesOf(build));
         fake.answers[url("config", cdnKey)] = {FakeHttp::ok(cdn)};

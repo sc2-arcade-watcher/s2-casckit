@@ -92,7 +92,10 @@ Blizzard's archives. At least 1 GiB must stay free.
 If it is interrupted, run it again with the same folder. It goes on with the same build and languages, which it keeps in
 `casckit-install.txt`, and downloads only what is missing. A finished install is never changed; `casckit update` does that.
 
-- Every download is checked against its key, and all game data is read again at the end (`--no-verify` leaves that out).
+- Every download is checked against its key, and all game data is read again at the end (`--no-verify` leaves that out). What
+  Blizzard's https servers no longer have is asked for over plain http, but only if it can be checked this way.
+- Older builds name up to three lists that no server may have any more: `size`, `patch-index` and `patch`. The install goes on
+  without them, says so, and notes it in `casckit-install.txt`. Whether the client minds has not been tested yet.
 - The client is given no server to download from, so what is not installed, such as other languages, is missing in the game.
   With `--servers blizzard` it can fetch missing files itself, but it then contacts Blizzard at every start, and can hang
   there if a firewall drops the connection.
@@ -118,7 +121,9 @@ running.
 run the command again to go on. Data of the old build is not deleted, so the folder grows with every update.
 
 If the install already has that build, its program files are checked, and those that are missing or damaged are downloaded
-again. Game data is not repaired; [`casckit verify`](#casckit-verify) checks it.
+again. Game data is not repaired; [`casckit verify`](#casckit-verify) checks it. Installs of casckit 0.1.0 with a build up to
+5.0.15.95841 lack a small file, the patch config, without which the client does not start:
+`casckit update <folder> --build <n>` with the installed build adds it.
 
 Installs of the Battle.net app are refused, and so are installs whose game data somebody has changed.
 

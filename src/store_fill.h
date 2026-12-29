@@ -50,12 +50,17 @@ struct NewBuild {
     BuildFiles files;
     Needed needed;
     std::vector<RawFile> patchIndexes;
+    std::optional<RawFile> patchConfig;
     std::optional<RawFile> patchManifest;
 };
 
 /// Download it. @p http and @p build must outlive the result.
 std::expected<NewBuild, ResolveError> fetchNewBuild(HttpClient& http, const ResolvedBuild& build,
                                                     const Locales& locales);
+
+/// Say which files the build is left without, if any.
+/// @return Them as InstallMarker::leftOut has them.
+std::string leftOut(const BuildFiles& files, std::ostream& err);
 
 /// Why what is still to be written does not fit, or an empty string. Without @p writer that is all
 /// of the build, otherwise what the store lacks. 1 GiB must stay free.

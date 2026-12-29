@@ -70,18 +70,28 @@ std::expected<VersionTable, ResolveError> fetchTable(HttpClient& http, const std
     return std::move(*table);
 }
 
-/// The https servers of a `cdns` row. `Hosts` lists plain-http names, some of which have another
-/// name for https, so it is only used when `Servers` has no https entry.
-std::vector<std::string> httpsServers(const VersionTable& table, std::size_t row) {
+/// Listed with https as well, but without a certificate for its name, so that no request succeeds.
+constexpr std::string_view kNoCertificate = "https://blizzard.gcdn.cloudn.co.kr";
+
+/// The servers of a `cdns` row whose address begins with @p scheme.
+std::vector<std::string> serversOf(const VersionTable& table, std::size_t row,
+                                   std::string_view scheme) {
     std::vector<std::string> servers;
     for (std::string_view server : splitWords(table.cell(row, "Servers").value_or(""))) {
-        if (!server.starts_with("https://"))
+        if (!server.starts_with(scheme) || server.starts_with(kNoCertificate))
             continue;
         server = server.substr(0, server.find('?'));
         while (server.ends_with('/'))
             server.remove_suffix(1);
         servers.emplace_back(server);
     }
+    return servers;
+}
+
+/// The https servers of a `cdns` row. `Hosts` lists plain-http names, some of which have another
+/// name for https, so it is only used when `Servers` has no https entry.
+std::vector<std::string> httpsServers(const VersionTable& table, std::size_t row) {
+    std::vector<std::string> servers = serversOf(table, row, "https://");
     if (servers.empty())
         for (const std::string_view host : splitWords(table.cell(row, "Hosts").value_or("")))
             servers.push_back("https://" + std::string(host));
@@ -96,6 +106,7 @@ std::expected<Cdn, ResolveError> findCdn(HttpClient& http, const ResolveOptions&
         if (const auto row = table->findRow("Name", options.cdnRegion)) {
             Cdn cdn{std::string(table->cell(*row, "Path").value_or("")),
                     httpsServers(*table, *row)};
+            cdn.plainServers = serversOf(*table, *row, "http://");
             cdn.clientHosts = table->cell(*row, "Hosts").value_or("");
             for (const std::string_view server :
                  splitWords(table->cell(*row, "Servers").value_or("")))
@@ -378,8 +389,9 @@ std::vector<std::string> cdnUrls(const Cdn& cdn, std::string_view kind, std::str
     tail.append(kind).append("/").append(key.substr(0, 2)).append("/").append(key.substr(2, 2));
     tail.append("/").append(key).append(suffix);
     std::vector<std::string> urls;
-    for (const std::string& server : cdn.servers)
-        urls.push_back(server + tail);
+    for (const std::vector<std::string>* const servers : {&cdn.servers, &cdn.plainServers})
+        for (const std::string& server : *servers)
+            urls.push_back(server + tail);
     return urls;
 }
 

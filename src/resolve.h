@@ -101,7 +101,7 @@ std::expected<ResolvedBuild, ResolveError> reopenBuild(HttpClient& http,
 int runResolve(const std::vector<std::string_view>& args, HttpClient& http,
                const std::vector<PinList>& pins, std::ostream& out, std::ostream& err);
 
-/// `<server>/<path>/<kind>/ab/cd/<key><suffix>` for every server.
+/// `<server>/<path>/<kind>/ab/cd/<key><suffix>` for every server, those without https last.
 std::vector<std::string> cdnUrls(const Cdn& cdn, std::string_view kind, std::string_view key,
                                  std::string_view suffix = "");
 

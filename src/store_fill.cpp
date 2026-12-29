@@ -71,6 +71,8 @@ std::expected<Needed, ResolveError> findNeeded(BuildFiles& files, const Resolved
     auto manifests = files.configBlobs(build.buildText);
     if (!manifests)
         return std::unexpected(manifests.error());
+    if (const auto dropped = files.dropLost(build.buildText, *manifests); !dropped)
+        return std::unexpected(dropped.error());
     needed.store.merge(*manifests);
 
     auto programs = fetchClientFileList(files, build.buildText);
@@ -99,11 +101,27 @@ std::expected<NewBuild, ResolveError> fetchNewBuild(HttpClient& http, const Reso
     auto patchIndexes = files->fetchPatchIndexes(build.cdnText);
     if (!patchIndexes)
         return std::unexpected(patchIndexes.error());
+    auto patchConfig = files->fetchPatchConfig(build.buildText);
+    if (!patchConfig)
+        return std::unexpected(patchConfig.error());
     auto patchManifest = files->fetchPatchManifest(build.buildText);
     if (!patchManifest)
         return std::unexpected(patchManifest.error());
     return NewBuild{std::move(*files), std::move(*needed), std::move(*patchIndexes),
-                    std::move(*patchManifest)};
+                    std::move(*patchConfig), std::move(*patchManifest)};
+}
+
+std::string leftOut(const BuildFiles& files, std::ostream& err) {
+    std::string fields;
+    std::string text;
+    for (const std::string& field : files.lost()) {
+        fields += (fields.empty() ? "" : " ") + field;
+        text += (text.empty() ? "" : ", ") + field;
+    }
+    if (!fields.empty())
+        err << "casckit: no server has these files of the build config any more, so they are left "
+               "out: " << text << "\n";
+    return fields;
 }
 
 std::string spaceProblem(const NewBuild& newBuild, const casc::RawStoreWriter* writer,
@@ -241,6 +259,9 @@ std::expected<void, ResolveError> fillStore(HttpClient& http, const NewBuild& ne
                                       std::pair(build.cdnConfig, build.cdnText.text())})
         if (!writer.addConfig(key, bytesOf(config)))
             return std::unexpected(failed("config " + key));
+    if (const auto& config = newBuild.patchConfig)
+        if (!writer.addConfig(config->key, config->bytes))
+            return std::unexpected(failed("config " + config->key));
     for (const std::vector<RawFile>* const list : {&files.indexFiles(), &newBuild.patchIndexes})
         for (const RawFile& index : *list)
             if (!writer.addArchiveIndex(index.key, index.bytes))

@@ -454,6 +454,97 @@ TEST_CASE("install writes nothing if no server answers") {
     CHECK(fs::is_empty(folder.path));
 }
 
+TEST_CASE("install goes on without lists that no server has any more") {
+    World w(kEnough);
+    const auto change = [&](const std::string& content) {
+        w.addGameFile("mods/a.sc2mod/base.sc2data", content, World::Place::Loose);
+        w.addProgram("Support64/a.dll", "library of " + content, World::Place::Loose);
+    };
+    w.nameLostLists();
+    change("build 400");
+    w.publish(400);
+    const std::string patch = World::url("patch", toHex(keyNumber(3)));
+    w.fake.answers.erase(patch);
+    const TempFolder folder;
+    const std::string target = folder.path.string();
+
+    const int dry = w.run({"--dry-run"});
+    INFO(w.err.str());
+    REQUIRE(dry == ExitOk);
+    CHECK(contains(w.err.str(), "size, patch-index, patch"));
+
+    REQUIRE(w.run({target}) == ExitOk);
+    CHECK(contains(w.err.str(), "size, patch-index, patch"));
+    CHECK(readMarker(folder.path)->leftOut == "size patch-index patch");
+
+    SECTION("but not if a server could not be asked") {
+        w.fake.answers[patch] = {FakeHttp::status(503)};
+        const TempFolder other;
+        CHECK(w.run({other.path.string()}) == ExitNetwork);
+        CHECK(fs::is_empty(other.path));
+    }
+    SECTION("and update knows it as installed") {
+        REQUIRE(w.run({target, "--build", "400"}, runUpdate) == ExitOk);
+        CHECK(contains(w.out.str(), "already installed"));
+        CHECK(readMarker(folder.path)->leftOut == "size patch-index patch");
+    }
+    SECTION("and an update to a whole build forgets it") {
+        w.moreConfig.clear();
+        change("build 500");
+        w.fake.answers[patch] = {FakeHttp::ok("PA, made up")};
+        w.publish(500);
+        REQUIRE(w.run({target, "--build", "500"}, runUpdate) == ExitOk);
+        CHECK(readMarker(folder.path)->leftOut.empty());
+        CHECK(w.err.str().find("size, patch-index") == std::string::npos);
+        REQUIRE(w.run({target, "--build", "400"}, runUpdate) == ExitOk);
+        CHECK(contains(w.err.str(), "size, patch-index"));
+        CHECK(readMarker(folder.path)->leftOut == "size patch-index");
+    }
+}
+
+TEST_CASE("the patch config is part of an install, as the client does not start without it") {
+    World w(kEnough);
+    const std::string key = w.namePatchConfig();
+    w.addGameFile("mods/a.sc2mod/base.sc2data", "build 400", World::Place::Loose);
+    w.addProgram("Support64/a.dll", "library of 400", World::Place::Loose);
+    w.publish(400);
+    const TempFolder folder;
+    const std::string target = folder.path.string();
+    const fs::path file =
+        folder.path / "SC2Data/config" / key.substr(0, 2) / key.substr(2, 2) / key;
+
+    SECTION("a build without it is refused before anything is written") {
+        w.fake.answers.erase(World::url("config", key));
+        CHECK(w.run({target}) == ExitBuildNotUsable);
+        CHECK(contains(w.err.str(), "patch config " + key));
+        CHECK(fs::is_empty(folder.path));
+        CHECK(w.run({"--dry-run"}) == ExitBuildNotUsable);
+    }
+    SECTION("verify misses it, and update brings it back") {
+        REQUIRE(w.run({target}) == ExitOk);
+        CHECK(textOf(readFile(file)) == "patch-entry = made up\n");
+        std::ostringstream out;
+        const Args verify{target};
+        CHECK(runVerify(verify, false, out, out) == ExitOk);
+
+        SECTION("as in an install of casckit 0.1.0") {
+            fs::remove(file);
+        }
+        SECTION("also a damaged one") {
+            std::ofstream(file, std::ios::binary) << "patch-entry = other\n";
+        }
+        out.str("");
+        CHECK(runVerify(verify, false, out, out) == ExitDamaged);
+        CHECK(contains(out.str(), key));
+        REQUIRE(w.run({target, "--build", "400"}, runUpdate) == ExitOk);
+        CHECK(contains(w.out.str(), "done"));
+        CHECK(textOf(readFile(file)) == "patch-entry = made up\n");
+        CHECK(runVerify(verify, false, out, out) == ExitOk);
+        REQUIRE(w.run({target, "--build", "400"}, runUpdate) == ExitOk);
+        CHECK(contains(w.out.str(), "already installed"));
+    }
+}
+
 TEST_CASE("install reports a damaged patch file before it writes anything") {
     World w(kEnough);
     const TempFolder folder;

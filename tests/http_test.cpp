@@ -326,6 +326,31 @@ TEST_CASE("getAll ends early") {
     }
 }
 
+TEST_CASE("plain-http servers are asked only for what the others do not have") {
+    FakeHttp fake;
+    HttpClient http(fake, fastOptions());
+    std::vector<casckit::Download> downloads;
+    for (int i = 0; i < 9; ++i) {
+        const std::string name = "/" + std::to_string(i);
+        for (const std::string host : {"https://a.test", "https://b.test", "http://c.test"})
+            if (i < 8 || host == "http://c.test")
+                fake.answers[host + name] = {FakeHttp::ok("x")};
+        downloads.push_back({{"https://a.test" + name, "https://b.test" + name,
+                              "http://c.test" + name},
+                             {}});
+    }
+    std::size_t got = 0;
+    const auto done = http.getAll(
+        downloads, [](std::size_t, const Body&) { return true; },
+        [&](std::size_t, const Body&) { return ++got > 0; });
+    CHECK(done);
+    CHECK(got == 9u);
+    CHECK(fake.maxOpen["c.test"] == 1);
+    CHECK(std::ranges::count_if(fake.requests, [](const std::string& url) {
+              return url.starts_with("http://");
+          }) == 1);
+}
+
 TEST_CASE("getAll reports a file without a server") {
     FakeHttp fake;
     HttpClient http(fake, fastOptions());

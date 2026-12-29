@@ -241,6 +241,16 @@ TEST_CASE("a marker names the product, and one of an early install means China")
     CHECK(casckit::readMarker(folder.path)->product == "s2c");
 }
 
+TEST_CASE("a marker can say what the install was left without") {
+    const TempFolder folder;
+    InstallMarker less = marker;
+    less.leftOut = "size patch-index patch";
+    REQUIRE(casckit::writeMarker(folder.path, less) == "");
+    CHECK(casckit::readMarker(folder.path)->leftOut == "size patch-index patch");
+    less.leftOut = "size root";
+    CHECK_FALSE(casckit::writeMarker(folder.path, less).empty());
+}
+
 TEST_CASE("writeMarker refuses what could not be read back") {
     const TempFolder folder;
     InstallMarker bad = marker;

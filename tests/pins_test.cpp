@@ -53,6 +53,16 @@ TEST_CASE("every built-in list is well formed and newest first") {
         CHECK(list.findCdn("us")->path ==
               (list.product.starts_with("hero") ? "tpr/Hero-Live-a" : "tpr/sc2"));
         CHECK(list.findCdn("us")->servers.size() == 2);
+        CHECK(list.findCdn("us")->plainServers.size() == 2);
+        for (const auto& [region, cdn] : list.cdns) {
+            INFO(region);
+            for (const std::string& server : cdn.servers) {
+                CHECK(server.starts_with("https://"));
+                CHECK_FALSE(server.ends_with("gcdn.cloudn.co.kr")); // Has no certificate.
+            }
+            for (const std::string& server : cdn.plainServers)
+                CHECK(server.starts_with("http://"));
+        }
         CHECK(list.findCdn("nowhere") == nullptr);
     }
 }

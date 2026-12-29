@@ -23,9 +23,13 @@
     }
   ],
   "cdns": [
-    { "region": "us", "path": "tpr/Hero-Live-a", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"] },
-    { "region": "eu", "path": "tpr/Hero-Live-a", "servers": ["https://eu.cdn.blizzard.com", "https://level3.ssl.blizzard.com"] },
-    { "region": "kr", "path": "tpr/Hero-Live-a", "servers": ["https://blizzard.gcdn.cloudn.co.kr", "https://kr.cdn.blizzard.com", "https://level3.ssl.blizzard.com"] },
-    { "region": "tw", "path": "tpr/Hero-Live-a", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"] }
+    { "region": "us", "path": "tpr/Hero-Live-a", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"],
+      "plain_servers": ["http://level3.blizzard.com", "http://us.cdn.blizzard.com"] },
+    { "region": "eu", "path": "tpr/Hero-Live-a", "servers": ["https://eu.cdn.blizzard.com", "https://level3.ssl.blizzard.com"],
+      "plain_servers": ["http://eu.cdn.blizzard.com", "http://level3.blizzard.com"] },
+    { "region": "kr", "path": "tpr/Hero-Live-a", "servers": ["https://kr.cdn.blizzard.com", "https://level3.ssl.blizzard.com"],
+      "plain_servers": ["http://blizzard.gcdn.cloudn.co.kr", "http://kr.cdn.blizzard.com", "http://level3.blizzard.com"] },
+    { "region": "tw", "path": "tpr/Hero-Live-a", "servers": ["https://level3.ssl.blizzard.com", "https://us.cdn.blizzard.com"],
+      "plain_servers": ["http://level3.blizzard.com", "http://us.cdn.blizzard.com"] }
   ]
 }

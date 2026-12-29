@@ -131,9 +131,29 @@ std::expected<bool, ResolveError> repairPrograms(HttpClient& http, const Resolve
     return true;
 }
 
+/// Bring back the patch config of the installed build. casckit 0.1.0 did not install it.
+/// @return Whether it was missing or damaged.
+std::expected<bool, ResolveError> repairPatchConfig(HttpClient& http, const ResolvedBuild& build,
+                                                    const fs::path& folder, std::ostream& out) {
+    const auto key = missingPatchConfig(folder, build.buildText);
+    if (!key)
+        return false;
+    const auto body =
+        http.get(cdnUrls(build.cdn, "config", *key),
+                 [&](const Body& bytes) { return md5Hex(bytes) == *key; });
+    if (!body)
+        return std::unexpected(toError("patch config " + *key, body.error()));
+    const std::string_view text(reinterpret_cast<const char*>(body->data()), body->size());
+    if (const std::string problem = writeConfig(folder, dataFolderIn(folder), *key, text);
+        !problem.empty())
+        return badFolder(problem);
+    out << "added the patch config, which was missing or damaged" << std::endl;
+    return true;
+}
+
 enum class Updated {
     Nothing,
-    Programs, ///< Of the installed build; the store is as it was.
+    Programs, ///< Files of the installed build outside its store; the store is as it was.
     Store,
 };
 
@@ -180,16 +200,21 @@ std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions opti
     if (target->buildConfig == installed->buildConfig &&
         (offline || target->cdnConfig == installed->cdnConfig)) {
         marker.cdnConfig = installed->cdnConfig;
+        if (marker.buildConfig == installed->marker.buildConfig)
+            marker.leftOut = installed->marker.leftOut;
         if (marker != installed->marker) {
             // An update was stopped after its last change to the store.
             if (const std::string problem = writeMarker(options.folder, marker); !problem.empty())
                 return badFolder(problem);
             out << "finished the update of an earlier run" << std::endl;
         }
+        const auto config = repairPatchConfig(http, *target, options.folder, out);
+        if (!config)
+            return std::unexpected(config.error());
         const auto repaired = repairPrograms(http, *target, options.folder, environment, out);
         if (!repaired)
             return std::unexpected(repaired.error());
-        return *repaired ? Updated::Programs : Updated::Nothing;
+        return *config || *repaired ? Updated::Programs : Updated::Nothing;
     }
     if (const auto unchanged = checkUnchanged(http, options.build, *installed, pins); !unchanged)
         return std::unexpected(unchanged.error());
@@ -199,6 +224,7 @@ std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions opti
     if (!newBuild)
         return std::unexpected(newBuild.error());
     printNeeded(newBuild->needed, locales, out);
+    marker.leftOut = leftOut(newBuild->files, err);
     auto writer = openStore(options.folder);
     if (!writer)
         return std::unexpected(writer.error());
