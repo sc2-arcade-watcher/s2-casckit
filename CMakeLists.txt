@@ -57,6 +57,7 @@ add_library(casckit_core STATIC
     src/launch.cpp
     src/launcher_ipc.cpp
     src/md5.cpp
+    src/mirror.cpp
     src/ngdp_text.cpp
     src/output.cpp
     src/overlay.cpp

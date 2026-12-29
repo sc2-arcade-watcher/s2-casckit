@@ -52,6 +52,9 @@ missing.
   --build <n>             this build of the product instead of the live one;
                           'casckit builds' lists them
   --cdn-region <r>        content servers to use: us, eu, kr, tw, cn (default: us)
+  --mirror <folder>       a folder with copies of files from Blizzard's servers,
+                          laid out as there: data/ab/cd/<key>, config, patch.
+                          It is tried first; can be given more than once
   --help                  print this text
 
 exit codes: 0 ok, 2 usage, 3 server not reachable, 4 build not usable,
@@ -63,12 +66,15 @@ constexpr std::array<std::string_view, 12> kLocales = {"deDE", "enUS", "esES", "
                                                        "frFR", "itIT", "koKR", "plPL",
                                                        "ptBR", "ruRU", "zhCN", "zhTW"};
 
-std::expected<void, ResolveError> dryRun(BuildFiles& files, const ResolvedBuild& build,
-                                         const Locales& locales, std::ostream& out,
-                                         std::ostream& err) {
-    const auto needed = findNeeded(files, build, locales);
+std::expected<void, ResolveError> dryRun(HttpClient& http, BuildFiles& files,
+                                         const ResolvedBuild& build, const Locales& locales,
+                                         std::ostream& out, std::ostream& err) {
+    auto needed = findNeeded(files, build, locales);
     if (!needed)
         return std::unexpected(needed.error());
+    const auto dropped = dropMissing(http, files, *needed, {}, nullptr);
+    if (!dropped)
+        return std::unexpected(dropped.error());
     const auto programs = blobsOf(files, needed->programs);
     if (!programs)
         return std::unexpected(programs.error());
@@ -77,9 +83,13 @@ std::expected<void, ResolveError> dryRun(BuildFiles& files, const ResolvedBuild&
     if (const auto patch = files.fetchPatchManifest(build.buildText); !patch)
         return std::unexpected(patch.error());
     printNeeded(*needed, locales, out);
-    leftOut(files, err);
-    out << "to download   "
-        << megabytes(files.plan(needed->store).bytes + files.plan(*programs).bytes) << "\n";
+    leftOut(files, *dropped, err);
+    const BlobPlan store = files.plan(needed->store);
+    const BlobPlan rest = files.plan(*programs);
+    if (http.mirror())
+        out << "from mirror   " << store.mirrorBlobs + rest.mirrorBlobs << " files, "
+            << megabytes(store.mirrorBytes + rest.mirrorBytes) << "\n";
+    out << "to download   " << megabytes(store.bytes + rest.bytes) << "\n";
     return {};
 }
 
@@ -188,6 +198,8 @@ std::expected<void, ResolveError> installAll(HttpClient& http, InstallOptions op
     auto marker = findMarker(options);
     if (!marker)
         return std::unexpected(marker.error());
+    if (const auto used = useMirrors(http, options.mirrors, out); !used)
+        return used;
     const bool resuming = marker->has_value();
     if (resuming)
         setProduct(options.build, (*marker)->product);
@@ -219,11 +231,15 @@ std::expected<void, ResolveError> installAll(HttpClient& http, InstallOptions op
                                 build->product};
     const Locales locales{(*marker)->textLocale, (*marker)->assetLocale};
 
-    const auto newBuild = fetchNewBuild(http, *build, locales);
+    auto newBuild = fetchNewBuild(http, *build, locales);
     if (!newBuild)
         return std::unexpected(newBuild.error());
+    const auto dropped =
+        dropMissing(http, newBuild->files, newBuild->needed, options.folder, nullptr);
+    if (!dropped)
+        return std::unexpected(dropped.error());
     printNeeded(newBuild->needed, locales, out);
-    (*marker)->leftOut = leftOut(newBuild->files, err);
+    (*marker)->leftOut = leftOut(newBuild->files, *dropped, err);
 
     const auto checkSpace = [&](const casc::RawStoreWriter* writer) {
         return spaceProblem(*newBuild, writer, options.folder, environment.space);
@@ -309,6 +325,10 @@ std::expected<InstallOptions, std::string> parseInstallArgs(
                                        std::string(args[i]) + "'");
             options.blizzardServers = args[i] == "blizzard";
             serversGiven = true;
+        } else if (name == "--mirror") {
+            if (++i == args.size() || args[i].empty())
+                return std::unexpected("--mirror needs a folder");
+            options.mirrors.emplace_back(args[i]);
         } else if (name == "--build" || name == "--product" || name == "--cdn-region") {
             forResolve.push_back(args[i]);
             if (i + 1 < args.size())
@@ -361,6 +381,8 @@ int runInstall(const std::vector<std::string_view>& args, HttpClient& http,
     }
 
     const auto run = [&]() -> std::expected<void, ResolveError> {
+        if (const auto used = useMirrors(http, options->mirrors, out); !used)
+            return used;
         const auto build = resolveBuild(http, options->build, pins);
         if (!build)
             return std::unexpected(build.error());
@@ -373,7 +395,7 @@ int runInstall(const std::vector<std::string_view>& args, HttpClient& http,
         if (!files)
             return std::unexpected(files.error());
         if (options->dryRun)
-            return dryRun(*files, *build, options->locales, out, err);
+            return dryRun(http, *files, *build, options->locales, out, err);
         auto list = fetchClientFileList(*files, build->buildText);
         if (!list)
             return std::unexpected(list.error());

@@ -108,6 +108,8 @@ TEST_CASE("parseUpdateArgs") {
     CHECK_FALSE(options->verify);
     CHECK(parseUpdateArgs({"folder"})->verify);
     CHECK(parseUpdateArgs({"folder", "--product", "s2"})->build.product == "s2");
+    CHECK(parseUpdateArgs({"folder", "--mirror", "a"})->mirrors == std::vector<fs::path>{"a"});
+    CHECK_FALSE(parseUpdateArgs({"folder", "--mirror"}));
     CHECK(parseUpdateArgs({"--help"})->help);
     const std::vector<Args> bad = {{}, {"a", "b"}, {"a", "--build"}, {"a", "--build", "x"},
                                    {"a", "--text-locale", "enUS"}, {"a", ""}};
@@ -184,8 +186,7 @@ TEST_CASE("a stopped change of the product goes on with the same command") {
     w.setLive(301, "s2c");
     w.setLive(300);
     const std::string exe = World::blobUrl(w.eKeyOf["the program of 301"]);
-    const auto answer = w.fake.answers[exe];
-    w.fake.answers.erase(exe);
+    const auto answer = w.loseLater(exe);
     CHECK(w.update({"--product", "s2c"}) != ExitOk);
     CHECK(readMarker(w.folder)->product == "s2");
     CHECK(contains(w.read(".build.info"), "|5.0.0.300|"));
@@ -406,8 +407,7 @@ TEST_CASE("update refuses changed game data") {
 TEST_CASE("a stopped update leaves the old build, and the next run goes on") {
     Install w;
     const auto stopAt = [&](const std::string& address) {
-        const auto kept = w.fake.answers.at(address);
-        w.fake.answers.erase(address);
+        const auto kept = w.loseLater(address);
         CHECK(w.update() == ExitBuildNotUsable);
         CHECK(contains(w.err.str(), "still has its old build"));
         w.fake.answers[address] = kept;

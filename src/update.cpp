@@ -36,6 +36,9 @@ that are missing or damaged are downloaded again. Game data is not repaired.
                       'casckit builds' lists them
   --no-verify         do not read all game data again at the end
   --cdn-region <r>    content servers to use: us, eu, kr, tw, cn (default: us)
+  --mirror <folder>   a folder with copies of files from Blizzard's servers, laid
+                      out as there: data/ab/cd/<key>, config, patch. It is tried
+                      first; can be given more than once
   --help              print this text
 
 exit codes: 0 ok, 2 usage, 3 server not reachable, 4 build not usable,
@@ -97,16 +100,21 @@ std::expected<void, ResolveError> checkUnchanged(HttpClient& http, const Resolve
                      "from 'casckit overlay', 'casckit overlay --remove' takes it out");
 }
 
-/// Download the program files of the installed build that are missing or damaged. The store does
-/// not have them, and is not changed.
+/// Download the program files of the installed build that are missing or damaged, except those that
+/// @p leftOut names. The store does not have them, and is not changed.
 /// @return Whether there were any.
 std::expected<bool, ResolveError> repairPrograms(HttpClient& http, const ResolvedBuild& build,
                                                  const fs::path& folder,
+                                                 const std::string& leftOut,
                                                  const InstallEnvironment& environment,
                                                  std::ostream& out) {
     auto programs = installedPrograms(folder, build.buildText);
     if (!programs)
         return std::unexpected(programs.error());
+    const auto without = splitWords(leftOut);
+    std::erase_if(*programs, [&](const ClientFile& file) {
+        return std::ranges::find(without, file.path) != without.end();
+    });
     const std::size_t total = programs->size();
     std::erase_if(*programs,
                   [&](const ClientFile& file) { return hasClientFile(folder, file); });
@@ -168,6 +176,8 @@ std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions opti
     const auto installed = readInstalled(options.folder);
     if (!installed)
         return badFolder(installed.error());
+    if (const auto used = useMirrors(http, options.mirrors, out); !used)
+        return std::unexpected(used.error());
     out << "installed     " << installed->version << " of "
         << productText(installed->marker.product) << std::endl;
     if (!options.build.productGiven)
@@ -211,7 +221,8 @@ std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions opti
         const auto config = repairPatchConfig(http, *target, options.folder, out);
         if (!config)
             return std::unexpected(config.error());
-        const auto repaired = repairPrograms(http, *target, options.folder, environment, out);
+        const auto repaired = repairPrograms(http, *target, options.folder, marker.leftOut,
+                                             environment, out);
         if (!repaired)
             return std::unexpected(repaired.error());
         return *config || *repaired ? Updated::Programs : Updated::Nothing;
@@ -220,14 +231,18 @@ std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions opti
         return std::unexpected(unchanged.error());
 
     const Locales locales{marker.textLocale, marker.assetLocale};
-    const auto newBuild = fetchNewBuild(http, *target, locales);
+    auto newBuild = fetchNewBuild(http, *target, locales);
     if (!newBuild)
         return std::unexpected(newBuild.error());
-    printNeeded(newBuild->needed, locales, out);
-    marker.leftOut = leftOut(newBuild->files, err);
     auto writer = openStore(options.folder);
     if (!writer)
         return std::unexpected(writer.error());
+    const auto dropped =
+        dropMissing(http, newBuild->files, newBuild->needed, options.folder, &*writer);
+    if (!dropped)
+        return std::unexpected(dropped.error());
+    printNeeded(newBuild->needed, locales, out);
+    marker.leftOut = leftOut(newBuild->files, *dropped, err);
     if (const std::string problem =
             spaceProblem(*newBuild, &*writer, options.folder, environment.space);
         !problem.empty())
@@ -261,6 +276,10 @@ std::expected<UpdateOptions, std::string> parseUpdateArgs(
             options.verify = false;
         } else if (name == "--help" || name == "-h") {
             options.help = true;
+        } else if (name == "--mirror") {
+            if (++i == args.size() || args[i].empty())
+                return std::unexpected("--mirror needs a folder");
+            options.mirrors.emplace_back(args[i]);
         } else if (name == "--build" || name == "--product" || name == "--cdn-region") {
             forResolve.push_back(args[i]);
             if (i + 1 < args.size())

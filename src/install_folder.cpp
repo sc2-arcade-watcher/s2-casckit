@@ -60,10 +60,11 @@ std::string markerText(const InstallMarker& marker) {
            (marker.leftOut.empty() ? "" : "left-out = " + marker.leftOut + "\n");
 }
 
-/// Some of the fields that BuildFiles::lost() can have.
+/// Fields that BuildFiles::lost() can have, and paths.
 bool isLeftOut(std::string_view text) {
     return !text.empty() && std::ranges::all_of(splitWords(text), [](std::string_view word) {
-        return word == "size" || word == "patch-index" || word == "patch";
+        return word == "size" || word == "patch-index" || word == "patch" ||
+               (word.contains('/') && !word.contains(".."));
     });
 }
 

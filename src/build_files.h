@@ -35,6 +35,10 @@ struct BlobPlan {
     /// blob of a download without a range has all of it, and its size is not set.
     std::vector<std::vector<IndexEntry>> blobs;
     std::uint64_t bytes = 0; ///< To download, as far as the sizes are known.
+    std::size_t mirrorBlobs = 0; ///< That the mirror has; they are not in `bytes`.
+    std::uint64_t mirrorBytes = 0;
+    /// The downloads whose blob is in no index and not in the mirror. A server may still have it.
+    std::vector<std::size_t> unlisted;
 };
 
 /// Download the blobs of @p plan. Each is checked against its key and then given to @p use, one
@@ -121,7 +125,7 @@ private:
         std::vector<std::string> archiveKeys;
         std::vector<std::vector<IndexEntry>> archives;
         std::vector<IndexEntry> looseFiles;
-        std::vector<RawFile> files;
+        std::vector<RawFile> files; ///< Those that the CDN config names.
     };
 
     BuildFiles(HttpClient& http, const Cdn& cdn, Indexes indexes, Body encodingBlob,

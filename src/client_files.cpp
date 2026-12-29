@@ -73,6 +73,12 @@ fs::path clientFilePath(const fs::path& root, const ClientFile& file) {
     return root / fs::path(std::u8string(file.path.begin(), file.path.end()));
 }
 
+bool isOptionalProgram(const ClientFile& file) {
+    const std::string path = lower(file.path);
+    const std::string_view name = std::string_view(path).substr(path.rfind('/') + 1);
+    return name.starts_with("sc2editor") || name.starts_with("sc2switcher");
+}
+
 std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
     const whiteout::storages::casc::InstallManifest& manifest) {
     std::optional<std::uint32_t> windows;

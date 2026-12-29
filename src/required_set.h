@@ -30,6 +30,7 @@ bool isRequiredPackage(std::string_view package, const Locales& locales);
 struct RequiredFile {
     Key cKey{};
     Key eKey{};
+    std::string path = {}; ///< In the root manifest. Only set in RequiredSet::unchecked.
 };
 
 struct RequiredSet {

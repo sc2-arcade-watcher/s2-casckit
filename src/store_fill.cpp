@@ -3,11 +3,13 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <ostream>
 #include <utility>
 
 #include <whiteout/storages/casc/mndx_catalog.h>
 
+#include "mirror.h"
 #include "output.h"
 #include "product.h"
 #include "verify.h"
@@ -67,7 +69,8 @@ std::expected<Needed, ResolveError> findNeeded(BuildFiles& files, const Resolved
         needed.store.emplace(file.eKey, files.encodedSize(file.eKey));
     needed.gameBytes = totalSize(needed.store);
     for (const RequiredFile& file : game->unchecked)
-        needed.store.emplace(file.eKey, files.encodedSize(file.eKey));
+        if (needed.store.emplace(file.eKey, files.encodedSize(file.eKey)).second)
+            needed.unchecked.emplace(file.eKey, file.path);
     auto manifests = files.configBlobs(build.buildText);
     if (!manifests)
         return std::unexpected(manifests.error());
@@ -111,17 +114,96 @@ std::expected<NewBuild, ResolveError> fetchNewBuild(HttpClient& http, const Reso
                     std::move(*patchConfig), std::move(*patchManifest)};
 }
 
-std::string leftOut(const BuildFiles& files, std::ostream& err) {
-    std::string fields;
-    std::string text;
-    for (const std::string& field : files.lost()) {
-        fields += (fields.empty() ? "" : " ") + field;
-        text += (text.empty() ? "" : ", ") + field;
+std::expected<void, ResolveError> useMirrors(HttpClient& http, const std::vector<fs::path>& folders,
+                                             std::ostream& out) {
+    http.useMirror(nullptr);
+    if (folders.empty())
+        return {};
+    auto mirror = Mirror::open(folders);
+    if (!mirror)
+        return std::unexpected(ResolveError{ExitUsage, mirror.error()});
+    out << "mirror        " << mirror->fileCount() << " files" << std::endl;
+    http.useMirror(std::make_shared<Mirror>(std::move(*mirror)));
+    return {};
+}
+
+std::expected<std::vector<std::string>, ResolveError> dropMissing(
+    HttpClient& http, const BuildFiles& files, Needed& needed, const fs::path& folder,
+    const casc::RawStoreWriter* writer) {
+    WantedBlobs wanted = needed.store;
+    std::erase_if(wanted, [&](const auto& blob) { return writer && writer->hasBlob(blob.first); });
+    std::multimap<Key, const ClientFile*> programs;
+    for (const ClientFile& file : needed.programs) {
+        if (!folder.empty() && hasClientFile(folder, file))
+            continue;
+        const auto blob = files.blobOf(file.path, file.cKey);
+        if (!blob)
+            return std::unexpected(blob.error());
+        programs.emplace(blob->first, &file);
+        wanted.insert(*blob);
     }
-    if (!fields.empty())
-        err << "casckit: no server has these files of the build config any more, so they are left "
-               "out: " << text << "\n";
-    return fields;
+
+    const BlobPlan plan = files.plan(wanted);
+    std::vector<std::size_t> gone = plan.unlisted;
+    for (int round = 0; round < 2; ++round) { // Twice, as in BuildFiles::dropLost().
+        std::vector<std::vector<std::string>> urls;
+        for (const std::size_t i : gone)
+            urls.push_back(plan.downloads[i].urls);
+        const auto there = http.probeAll(urls);
+        std::vector<std::size_t> still;
+        for (std::size_t i = 0; i < there.size(); ++i) {
+            if (there[i])
+                continue;
+            if (there[i].error().failure != FetchFailure::Missing)
+                return std::unexpected(toError("a needed file", there[i].error()));
+            still.push_back(gone[i]);
+        }
+        gone = std::move(still);
+    }
+
+    std::vector<std::string> dropped;
+    std::vector<std::string> missing;
+    for (const std::size_t i : gone) {
+        const Key& key = plan.blobs[i].front().eKey;
+        const auto [first, last] = programs.equal_range(key);
+        for (auto at = first; at != last; ++at)
+            (isOptionalProgram(*at->second) ? dropped : missing).push_back(at->second->path);
+        if (const auto at = needed.unchecked.find(key); at != needed.unchecked.end()) {
+            dropped.push_back(at->second);
+            needed.store.erase(key);
+        } else if (needed.store.contains(key)) {
+            missing.push_back("game file " + toHex(key));
+        }
+    }
+    if (!missing.empty()) {
+        constexpr std::size_t kMost = 5;
+        std::string text = "no server has " + std::to_string(missing.size()) + " needed file" +
+                           (missing.size() > 1 ? "s" : "") + " of this build any more: ";
+        for (std::size_t i = 0; i < std::min(missing.size(), kMost); ++i)
+            text += (i > 0 ? ", " : "") + missing[i];
+        if (missing.size() > kMost)
+            text += " and others";
+        return std::unexpected(ResolveError{ExitBuildNotUsable, std::move(text)});
+    }
+    std::erase_if(needed.programs, [&](const ClientFile& file) {
+        return std::ranges::find(dropped, file.path) != dropped.end();
+    });
+    return dropped;
+}
+
+std::string leftOut(const BuildFiles& files, const std::vector<std::string>& dropped,
+                    std::ostream& err) {
+    std::string words;
+    std::string text;
+    for (const std::vector<std::string>* const list : {&files.lost(), &dropped})
+        for (const std::string& name : *list) {
+            words += (words.empty() ? "" : " ") + name;
+            text += (text.empty() ? "" : ", ") + name;
+        }
+    if (!words.empty())
+        err << "casckit: no server has these parts of the build any more, so they are left out: "
+            << text << "\n";
+    return words;
 }
 
 std::string spaceProblem(const NewBuild& newBuild, const casc::RawStoreWriter* writer,

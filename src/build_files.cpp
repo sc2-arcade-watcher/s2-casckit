@@ -14,6 +14,7 @@
 #include <whiteout/storages/casc/manifests.h>
 
 #include "blob_check.h"
+#include "mirror.h"
 #include "ngdp_text.h"
 #include "product.h"
 #include "store_read.h"
@@ -68,33 +69,68 @@ std::expected<FetchedIndexes, ResolveError> fetchIndexes(
     return result;
 }
 
+/// `data/ab/cd/<name>`, as in Mirror and Download::copy.
+std::string dataFile(const std::string& name) {
+    return "data/" + name.substr(0, 2) + "/" + name.substr(2, 2) + "/" + name;
+}
+
 BlobPlan planBlobs(const Cdn& cdn, const std::vector<std::string>& archiveKeys,
                    const std::vector<std::vector<IndexEntry>>& archives,
-                   const std::vector<IndexEntry>& looseFiles, const WantedBlobs& wanted) {
+                   const std::vector<IndexEntry>& looseFiles, const WantedBlobs& wanted,
+                   const Mirror* mirror) {
     std::vector<Key> keys;
     for (const auto& [key, size] : wanted)
         keys.push_back(key);
     Located located = locate(std::move(keys), archives, looseFiles);
-    for (const Key& key : located.unlisted)
-        located.loose.push_back({key, static_cast<std::uint32_t>(wanted.at(key)), 0});
+    const auto inMirror = [&](const std::string& name) {
+        return mirror && mirror->has(dataFile(name));
+    };
+    std::vector<bool> archiveInMirror;
+    for (const std::string& key : archiveKeys)
+        archiveInMirror.push_back(inMirror(key));
 
     BlobPlan plan;
+    const auto count = [&](std::uint64_t size, std::size_t blobs, bool local) {
+        (local ? plan.mirrorBytes : plan.bytes) += size;
+        plan.mirrorBlobs += local ? blobs : 0;
+    };
+    // A copy in the mirror gets a download of its own, with the archive to fall back on.
+    std::erase_if(located.archived, [&](const ArchivedBlob& blob) {
+        const std::string name = toHex(blob.entry.eKey);
+        if (archiveInMirror[blob.archive] || !inMirror(name))
+            return false;
+        const std::uint64_t start = blob.entry.offset;
+        plan.downloads.push_back({cdnUrls(cdn, "data", archiveKeys[blob.archive]),
+                                  ByteRange{start, start + blob.entry.size}, dataFile(name)});
+        plan.blobs.push_back({{blob.entry.eKey, blob.entry.size, 0}});
+        count(blob.entry.size, 1, true);
+        return true;
+    });
     for (ArchiveRange& range : mergeRanges(std::move(located.archived))) {
         plan.downloads.push_back({cdnUrls(cdn, "data", archiveKeys[range.archive]),
                                   ByteRange{range.start, range.end}});
-        plan.bytes += range.end - range.start;
+        count(range.end - range.start, range.blobs.size(), archiveInMirror[range.archive]);
         for (IndexEntry& blob : range.blobs)
             blob.offset -= static_cast<std::uint32_t>(range.start);
         plan.blobs.push_back(std::move(range.blobs));
     }
-    for (const IndexEntry& blob : located.loose) {
+    /// @return Whether the mirror has it.
+    const auto addLoose = [&](const IndexEntry& blob) {
         std::optional<ByteRange> range;
         if (blob.size > 0)
             range = {0, blob.size};
-        plan.downloads.push_back({cdnUrls(cdn, "data", toHex(blob.eKey)), range});
-        plan.bytes += blob.size;
+        const std::string name = toHex(blob.eKey);
+        plan.downloads.push_back({cdnUrls(cdn, "data", name), range});
         plan.blobs.push_back({blob});
-    }
+        const bool local = inMirror(name);
+        count(blob.size, 1, local);
+        return local;
+    };
+    for (const IndexEntry& blob : located.loose)
+        addLoose(blob);
+    for (const Key& key : located.unlisted)
+        if (!addLoose({key, static_cast<std::uint32_t>(wanted.at(key)), 0}))
+            plan.unlisted.push_back(plan.downloads.size() - 1);
     return plan;
 }
 
@@ -180,8 +216,30 @@ std::expected<BuildFiles, ResolveError> BuildFiles::open(HttpClient& http,
     }
     indexes.files = std::move(fetched->files);
 
+    // Archives of the mirror come first, also those that Blizzard has dropped, which the CDN config
+    // no longer names. One without a good index is of no use.
+    if (const Mirror* const mirror = http.mirror())
+        for (const std::string& name : mirror->archives()) {
+            std::vector<IndexEntry> entries;
+            if (const auto known = std::ranges::find(indexes.archiveKeys, name);
+                known != indexes.archiveKeys.end()) {
+                const auto at = indexes.archives.begin() + (known - indexes.archiveKeys.begin());
+                entries = std::move(*at);
+                indexes.archives.erase(at);
+                indexes.archiveKeys.erase(known);
+            } else {
+                const auto bytes = mirror->read(dataFile(name + ".index"));
+                auto parsed = parseIndex(*keyFromHex(name), bytes.value_or(Body{}));
+                if (!parsed)
+                    continue;
+                entries = std::move(*parsed);
+            }
+            indexes.archiveKeys.insert(indexes.archiveKeys.begin(), name);
+            indexes.archives.insert(indexes.archives.begin(), std::move(entries));
+        }
+
     const BlobPlan table = planBlobs(build.cdn, indexes.archiveKeys, indexes.archives,
-                                     indexes.looseFiles, {{*eKey, size}});
+                                     indexes.looseFiles, {{*eKey, size}}, http.mirror());
     Body blob;
     const auto done = fetchBlobs(http, table, "encoding table",
                                  [&](const Key&, std::span<const std::uint8_t> bytes) {
@@ -324,7 +382,8 @@ std::expected<std::optional<RawFile>, ResolveError> BuildFiles::fetchPatchManife
 }
 
 BlobPlan BuildFiles::plan(const WantedBlobs& wanted) const {
-    return planBlobs(*cdn_, indexes_.archiveKeys, indexes_.archives, indexes_.looseFiles, wanted);
+    return planBlobs(*cdn_, indexes_.archiveKeys, indexes_.archives, indexes_.looseFiles, wanted,
+                     http_->mirror());
 }
 
 std::expected<WantedBlobs::value_type, ResolveError> BuildFiles::blobOf(const std::string& what,

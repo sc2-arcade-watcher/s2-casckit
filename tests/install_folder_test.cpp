@@ -247,6 +247,10 @@ TEST_CASE("a marker can say what the install was left without") {
     less.leftOut = "size patch-index patch";
     REQUIRE(casckit::writeMarker(folder.path, less) == "");
     CHECK(casckit::readMarker(folder.path)->leftOut == "size patch-index patch");
+    less.leftOut = "size Support64/SC2Editor_x64.exe";
+    REQUIRE(casckit::writeMarker(folder.path, less) == "");
+    less.leftOut = "Support64/../../x";
+    CHECK_FALSE(casckit::writeMarker(folder.path, less).empty());
     less.leftOut = "size root";
     CHECK_FALSE(casckit::writeMarker(folder.path, less).empty());
 }

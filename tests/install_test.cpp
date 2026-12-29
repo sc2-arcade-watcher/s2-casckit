@@ -38,6 +38,8 @@ TEST_CASE("parseInstallArgs") {
     CHECK(parseInstallArgs({"folder"})->verify);
     CHECK_FALSE(parseInstallArgs({"folder", "--no-verify"})->verify);
     CHECK(parseInstallArgs({"--help"})->help);
+    CHECK(parseInstallArgs({"folder", "--mirror", "a", "--mirror", "b"})->mirrors ==
+          std::vector<fs::path>{"a", "b"});
 
     const std::vector<Args> bad = {{},
                                    {"--client-files-only"},
@@ -51,6 +53,8 @@ TEST_CASE("parseInstallArgs") {
                                    {"--dry-run", "--json"},
                                    {"--dry-run", "--no-verify"},
                                    {"--dry-run", "--servers", "offline"},
+                                   {"a", "--mirror"},
+                                   {"a", "--mirror", ""},
                                    {"a", "--servers"},
                                    {"a", "--servers", "eu"},
                                    {"a", "--client-files-only", "--no-verify"},
@@ -206,8 +210,7 @@ TEST_CASE("install --product takes the builds of that product, and goes on with 
     const TempFolder folder;
     const std::string target = folder.path.string();
     const std::string exe = World::blobUrl(w.eKeyOf["the program"]);
-    const auto answer = w.fake.answers[exe];
-    w.fake.answers.erase(exe);
+    const auto answer = w.loseLater(exe);
     CHECK(w.run({target, "--product", "s2c"}) != ExitOk);
     w.fake.answers[exe] = answer;
     SECTION("which its marker names") {}
@@ -227,8 +230,7 @@ TEST_CASE("Heroes of the Storm has its own data folder and program") {
     const TempFolder folder;
     const std::string target = (folder.path / "Heroes").string();
     const std::string exe = World::blobUrl(w.eKeyOf["the program of Heroes"]);
-    const auto answer = w.fake.answers[exe];
-    w.fake.answers.erase(exe);
+    const auto answer = w.loseLater(exe);
     CHECK(w.run({target, "--product", "hero"}) != ExitOk);
     w.fake.answers[exe] = answer;
     const int code = w.run({target}); // Goes on.
@@ -302,14 +304,14 @@ TEST_CASE("install goes on where it stopped") {
     const TempFolder folder;
     const std::string target = folder.path.string();
     const auto stopAt = [&](const std::string& url) {
-        const auto kept = w.fake.answers.at(url);
-        w.fake.answers.erase(url);
+        const auto kept = w.loseLater(url);
         CHECK(w.run({target, "--text-locale", "deDE"}) == ExitBuildNotUsable);
         CHECK(contains(w.err.str(), "Run the same command again"));
         CHECK_FALSE(fs::exists(folder.path / ".build.info"));
         CHECK(fs::exists(folder.path / "casckit-install.txt"));
         w.fake.answers[url] = kept;
         w.fake.requests.clear();
+        w.fake.rangeRequests.clear();
     };
     const auto finish = [&](const Args& args) {
         const int code = w.run(args);
@@ -373,7 +375,9 @@ TEST_CASE("install goes on where it stopped") {
             const auto lock = lockFolder(folder.path);
             CHECK(w.run({target}) == ExitFolder);
             CHECK(contains(w.err.str(), "another casckit"));
-            CHECK_FALSE(w.asked(exe));
+            // Asked whether it is there, but not downloaded.
+            CHECK(std::ranges::count(w.fake.requests, exe) ==
+                  std::ranges::count(w.fake.rangeRequests, exe));
         }
         finish({target});
     }
@@ -418,8 +422,7 @@ TEST_CASE("install needs enough space") {
 
     free = std::uint64_t{1} << 40;
     const std::string exe = World::url("data", toHex(w.eKeyOf["the program"]));
-    const auto kept = w.fake.answers.at(exe);
-    w.fake.answers.erase(exe);
+    const auto kept = w.loseLater(exe);
     REQUIRE(w.run({target.string()}) == ExitBuildNotUsable);
     w.fake.answers[exe] = kept;
     free = 1 << 30;
@@ -542,6 +545,113 @@ TEST_CASE("the patch config is part of an install, as the client does not start 
         CHECK(runVerify(verify, false, out, out) == ExitOk);
         REQUIRE(w.run({target, "--build", "400"}, runUpdate) == ExitOk);
         CHECK(contains(w.out.str(), "already installed"));
+    }
+}
+
+TEST_CASE("install and update take from a mirror what it has") {
+    World w(kEnough);
+    const TempFolder folder;
+    const TempFolder mirror;
+    const std::string target = folder.path.string();
+    const std::string from = mirror.path.string();
+
+    SECTION("all of it") {
+        w.moveToMirror(mirror.path);
+        REQUIRE(w.run({"--dry-run", "--mirror", from}) == ExitOk);
+        CHECK(contains(w.out.str(), "from mirror"));
+        CHECK(contains(w.out.str(), "to download   0.0 MB"));
+        REQUIRE(w.run({target, "--mirror", from}) == ExitOk);
+        CHECK(std::ranges::none_of(w.fake.requests, [](const std::string& address) {
+            return address.starts_with(kHost + "/tpr/x/");
+        }));
+        CHECK(textOf(readFile(folder.path / kExePath)) == "the program");
+        fs::remove(folder.path / kExePath);
+        REQUIRE(w.run({target, "--build", "300", "--mirror", from}, runUpdate) == ExitOk);
+        CHECK(textOf(readFile(folder.path / kExePath)) == "the program");
+    }
+    SECTION("a file that the server has in an archive, also if the copy is damaged") {
+        const Blob blob = makeBlob({"units.xml"});
+        const std::string key = toHex(blob.eKey);
+        const fs::path copy = mirror.path / "data" / key.substr(0, 2) / key.substr(2, 2) / key;
+        fs::create_directories(copy.parent_path());
+        std::string bytes = textOf(blob.bytes);
+        SECTION("good") {}
+        SECTION("damaged") {
+            bytes.back() ^= 1;
+        }
+        std::ofstream(copy, std::ios::binary) << bytes;
+        CHECK(w.run({target, "--mirror", from}) == ExitOk);
+    }
+    SECTION("a folder that is no mirror") {
+        CHECK(w.run({target, "--mirror", from}) == ExitUsage);
+        CHECK(contains(w.err.str(), from));
+        CHECK(w.fake.requests.empty());
+    }
+}
+
+TEST_CASE("install finds an archive of the mirror that today's CDN config does not name") {
+    World w(kEnough);
+    const TempFolder folder;
+    const TempFolder mirror;
+    // As if the archive had been dropped: only the mirror still has the file.
+    const std::string content = "file0";
+    const std::string address = World::blobUrl(w.eKeyOf[content]);
+    const Blob blob = makeBlob({content});
+    w.fake.answers.erase(address);
+    const IndexFile index = makeIndex(
+        {{blob.eKey, static_cast<std::uint32_t>(blob.bytes.size()), 3}});
+    const std::string name = toHex(index.name);
+    const fs::path path = mirror.path / "data" / name.substr(0, 2) / name.substr(2, 2);
+    fs::create_directories(path);
+    std::ofstream(path / name, std::ios::binary) << "gap" << textOf(blob.bytes);
+    std::ofstream(path / (name + ".index"), std::ios::binary) << textOf(index.bytes);
+    CHECK(w.run({folder.path.string()}) == ExitBuildNotUsable);
+    const TempFolder other;
+    CHECK(w.run({other.path.string(), "--mirror", mirror.path.string()}) == ExitOk);
+}
+
+TEST_CASE("install says what no server has before it writes anything") {
+    World w(kEnough);
+    const TempFolder folder;
+    const std::string target = folder.path.string();
+    const auto drop = [&](const std::string& content) {
+        w.fake.answers.erase(World::blobUrl(w.eKeyOf[content]));
+    };
+    SECTION("a needed program") {
+        drop("the program");
+        for (const auto& args : {std::vector<std::string>{"--dry-run"}, {target}}) {
+            CHECK(w.run(args) == ExitBuildNotUsable);
+            CHECK(contains(w.err.str(), kExePath));
+        }
+        CHECK(fs::is_empty(folder.path));
+    }
+    SECTION("the editor, which the game does not need") {
+        w.addProgram("Support64/SC2Editor_x64.exe", "the editor", World::Place::Unlisted);
+        w.addGameFile("mods/a.sc2mod/base.sc2data", "build 400", World::Place::Loose);
+        w.publish(400);
+        drop("the editor");
+        REQUIRE(w.run({"--dry-run"}) == ExitOk);
+        CHECK(contains(w.err.str(), "Support64/SC2Editor_x64.exe"));
+        REQUIRE(w.run({target}) == ExitOk);
+        CHECK(contains(w.err.str(), "Support64/SC2Editor_x64.exe"));
+        CHECK_FALSE(fs::exists(folder.path / "Support64/SC2Editor_x64.exe"));
+        CHECK(readMarker(folder.path)->leftOut == "Support64/SC2Editor_x64.exe");
+        // It is not looked for again.
+        REQUIRE(w.run({target, "--build", "400"}, runUpdate) == ExitOk);
+        CHECK(contains(w.out.str(), "already installed"));
+    }
+    SECTION("a file that the client reads without a check") {
+        w.addGameFile("mods/a.sc2mod/base.sc2data", "shaders/cache.bin", World::Place::Unlisted);
+        w.addProgram("Support64/a.dll", "library of 400", World::Place::Loose);
+        w.publish(400);
+        drop("shaders/cache.bin");
+        REQUIRE(w.run({target}) == ExitOk);
+        CHECK(contains(w.err.str(), "mods/a.sc2mod/base.sc2data/shaders/cache.bin"));
+    }
+    SECTION("a server that cannot be asked is something else") {
+        w.fake.answers[World::blobUrl(w.eKeyOf["the program"])] = {FakeHttp::status(500)};
+        CHECK(w.run({target}) == ExitNetwork);
+        CHECK(fs::is_empty(folder.path));
     }
 }
 

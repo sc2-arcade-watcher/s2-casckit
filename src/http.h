@@ -14,6 +14,7 @@
 #include <optional>
 #include <semaphore>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <whiteout/interfaces.h>
@@ -52,7 +53,12 @@ struct ByteRange {
 struct Download {
     std::vector<std::string> urls; ///< As for HttpClient::get().
     std::optional<ByteRange> range;
+    /// Another file with the same content that the mirror has, as `data/ab/cd/<key>`. It is tried
+    /// first.
+    std::string copy = {};
 };
+
+class Mirror;
 
 /// Thread-safe if the handler is.
 class HttpClient {
@@ -61,6 +67,16 @@ public:
     using Check = std::function<bool(const Body&)>;
 
     explicit HttpClient(whiteout::interfaces::HttpHandler& handler, HttpOptions options = {});
+
+    /// From now on take what @p mirror has from there, unless it fails the check. Null ends that.
+    void useMirror(std::shared_ptr<const Mirror> mirror) {
+        mirror_ = std::move(mirror);
+    }
+
+    /// May be null.
+    const Mirror* mirror() const {
+        return mirror_.get();
+    }
 
     /// Download one file. @p urls name the same file on different hosts, in order of preference.
     /// A host that answers 404 or 410 is not asked again; other failures are retried. An answer of
@@ -95,6 +111,9 @@ public:
         const std::vector<std::vector<std::string>>& files);
 
 private:
+    /// The file, or the part of it, if the mirror has it and it passes the check.
+    std::optional<Body> fromMirror(const std::string& url, std::optional<ByteRange> range,
+                                   const Check& check) const;
     std::expected<Body, FetchError> fetch(std::vector<std::string> urls,
                                           std::optional<ByteRange> range, const Check& check);
     whiteout::interfaces::HttpResponse send(const std::string& url,
@@ -107,6 +126,7 @@ private:
 
     whiteout::interfaces::HttpHandler& handler_;
     HttpOptions options_;
+    std::shared_ptr<const Mirror> mirror_;
     std::mutex mutex_;
     std::map<std::string, std::unique_ptr<std::counting_semaphore<>>> slots_;
 };

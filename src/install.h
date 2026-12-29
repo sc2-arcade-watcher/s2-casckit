@@ -25,6 +25,7 @@ struct InstallOptions {
     bool textLocaleGiven = false; ///< Otherwise it is the default, or that of the unfinished install.
     bool assetLocaleGiven = false;
     std::filesystem::path folder; ///< Empty only for a dry run.
+    std::vector<std::filesystem::path> mirrors;
     bool dryRun = false;
     bool clientFilesOnly = false;
     bool verify = true; ///< Check the whole store at the end.

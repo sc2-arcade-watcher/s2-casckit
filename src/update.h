@@ -21,6 +21,7 @@ namespace casckit {
 struct UpdateOptions {
     ResolveOptions build; ///< To which build, and from which servers.
     std::filesystem::path folder;
+    std::vector<std::filesystem::path> mirrors;
     bool verify = true; ///< Check the whole store at the end.
     bool help = false;
 };

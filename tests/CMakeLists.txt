@@ -25,6 +25,7 @@ add_executable(casckit_tests
     launch_test.cpp
     launcher_ipc_test.cpp
     md5_test.cpp
+    mirror_test.cpp
     ngdp_text_test.cpp
     output_test.cpp
     overlay_test.cpp

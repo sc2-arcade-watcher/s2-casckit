@@ -33,6 +33,10 @@ std::expected<std::vector<ClientFile>, std::string> selectClientFiles(
 /// Whether @p file is the program that starts the 64-bit client.
 bool isClientProgram(const ClientFile& file);
 
+/// Whether the game runs without @p file: the map editor, and the program that finds the build a map
+/// or replay needs.
+bool isOptionalProgram(const ClientFile& file);
+
 /// Where @p file belongs below @p root.
 std::filesystem::path clientFilePath(const std::filesystem::path& root, const ClientFile& file);
 

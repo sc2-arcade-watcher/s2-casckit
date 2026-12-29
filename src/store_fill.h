@@ -8,6 +8,7 @@
 #include <expected>
 #include <filesystem>
 #include <iosfwd>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -37,6 +38,7 @@ struct Needed {
     /// All blobs of the store: these files, the ones the client reads without a check, and the
     /// build's manifests.
     WantedBlobs store;
+    std::map<Key, std::string> unchecked; ///< Those read without a check, with their paths.
     std::vector<ClientFile> programs;
 };
 
@@ -58,9 +60,24 @@ struct NewBuild {
 std::expected<NewBuild, ResolveError> fetchNewBuild(HttpClient& http, const ResolvedBuild& build,
                                                     const Locales& locales);
 
-/// Say which files the build is left without, if any.
+/// Let @p http take from the mirrors in @p folders what they have. Without any, it no longer does.
+std::expected<void, ResolveError> useMirrors(HttpClient& http,
+                                             const std::vector<std::filesystem::path>& folders,
+                                             std::ostream& out);
+
+/// Ask for the files of @p needed that are in no index and not in the mirror. The editor, and game
+/// data that the client reads without a check, are taken out of it if no server has them. What
+/// @p folder and @p writer have already is not asked for; the folder can be empty and the writer
+/// null.
+/// @return The paths taken out, or an error that names the other missing files.
+std::expected<std::vector<std::string>, ResolveError> dropMissing(
+    HttpClient& http, const BuildFiles& files, Needed& needed, const std::filesystem::path& folder,
+    const whiteout::storages::casc::RawStoreWriter* writer);
+
+/// Say which files the build is left without, if any: BuildFiles::lost() and @p dropped.
 /// @return Them as InstallMarker::leftOut has them.
-std::string leftOut(const BuildFiles& files, std::ostream& err);
+std::string leftOut(const BuildFiles& files, const std::vector<std::string>& dropped,
+                    std::ostream& err);
 
 /// Why what is still to be written does not fit, or an empty string. Without @p writer that is all
 /// of the build, otherwise what the store lacks. 1 GiB must stay free.

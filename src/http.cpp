@@ -8,9 +8,14 @@
 #include <thread>
 #include <utility>
 
+#include "mirror.h"
+
 namespace casckit {
 
 using whiteout::interfaces::HttpResponse;
+
+/// Files read from the mirror at the same time, besides the downloads. It may be a network drive.
+constexpr std::size_t kMirrorThreads = 8;
 
 std::string urlHost(const std::string& url) {
     const std::size_t scheme = url.find("://");
@@ -26,12 +31,28 @@ HttpClient::HttpClient(whiteout::interfaces::HttpHandler& handler, HttpOptions o
 
 std::expected<Body, FetchError> HttpClient::get(const std::vector<std::string>& urls,
                                                 const Check& check) {
+    if (!urls.empty())
+        if (auto body = fromMirror(urls.front(), {}, check))
+            return std::move(*body);
     return fetch(urls, {}, check);
+}
+
+std::optional<Body> HttpClient::fromMirror(const std::string& url, std::optional<ByteRange> range,
+                                           const Check& check) const {
+    if (!mirror_)
+        return std::nullopt;
+    auto body = mirror_->read(url, range);
+    if (body && check && !check(*body))
+        body.reset();
+    return body;
 }
 
 std::expected<Body, FetchError> HttpClient::getRange(const std::vector<std::string>& urls,
                                                      ByteRange range, const Check& check) {
     const std::uint64_t size = range.end - range.start;
+    if (!urls.empty())
+        if (auto body = fromMirror(urls.front(), range, check))
+            return std::move(*body);
     if (size <= options_.pieceSize)
         return fetch(urls, range, [&](const Body& body) {
             return body.size() == size && (!check || check(body));
@@ -43,8 +64,10 @@ std::expected<Body, FetchError> HttpClient::getRange(const std::vector<std::stri
         whole.reserve(static_cast<std::size_t>(size));
         while (whole.size() < size) {
             const std::uint64_t start = range.start + whole.size();
-            const auto piece =
-                getRange(order, {start, std::min(range.end, start + options_.pieceSize)});
+            const ByteRange part{start, std::min(range.end, start + options_.pieceSize)};
+            const auto piece = fetch(order, part, [&](const Body& body) {
+                return body.size() == part.end - part.start;
+            });
             if (!piece)
                 return std::unexpected(piece.error());
             whole.insert(whole.end(), piece->begin(), piece->end());
@@ -59,6 +82,8 @@ std::expected<Body, FetchError> HttpClient::getRange(const std::vector<std::stri
 }
 
 std::expected<void, FetchError> HttpClient::probe(const std::vector<std::string>& urls) {
+    if (mirror_ && !urls.empty() && mirror_->has(urls.front()))
+        return {};
     const auto body = fetch(urls, ByteRange{0, 1}, {});
     if (!body)
         return std::unexpected(body.error());
@@ -91,8 +116,12 @@ std::expected<void, FetchError> HttpClient::getAll(
     bool stopped = false;
     spread(urls, [&](std::size_t i, const std::vector<std::string>& order) {
         const auto checkThis = [&](const Body& body) { return check(i, body); };
-        const auto& range = downloads[i].range;
-        auto body = range ? getRange(order, *range, checkThis) : get(order, checkThis);
+        const auto& [listed, range, copyName] = downloads[i];
+        std::expected<Body, FetchError> body;
+        if (auto copy = copyName.empty() ? std::nullopt : fromMirror(copyName, {}, checkThis))
+            body = std::move(*copy);
+        else
+            body = range ? getRange(order, *range, checkThis) : get(order, checkThis);
         const std::scoped_lock lock(mutex);
         if (stopped)
             return false;
@@ -136,9 +165,10 @@ void HttpClient::spread(
         }
     };
     // At least one, so that files without a URL are reported too.
-    const std::size_t count =
-        std::min(files.size(), std::max<std::size_t>(
-                                   1, hosts.size() * static_cast<std::size_t>(options_.perHost)));
+    const std::size_t count = std::min(
+        files.size(),
+        std::max<std::size_t>(1, hosts.size() * static_cast<std::size_t>(options_.perHost) +
+                                     (mirror_ ? kMirrorThreads : 0)));
     std::vector<std::jthread> threads;
     for (std::size_t i = 0; i < count; ++i)
         threads.emplace_back(run);

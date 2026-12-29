@@ -94,8 +94,12 @@ If it is interrupted, run it again with the same folder. It goes on with the sam
 
 - Every download is checked against its key, and all game data is read again at the end (`--no-verify` leaves that out). What
   Blizzard's https servers no longer have is asked for over plain http, but only if it can be checked this way.
-- Older builds name up to three lists that no server may have any more: `size`, `patch-index` and `patch`. The install goes on
-  without them, says so, and notes it in `casckit-install.txt`. Whether the client minds has not been tested yet.
+- Files that Blizzard has dropped can come from folders on your computer: `--mirror <folder>`, also more than once. Such a
+  folder is laid out like Blizzard's servers below `tpr/sc2` (`data/ab/cd/<key>`, `config`, `patch`), and is tried first; its
+  files are checked like downloads. `--dry-run` shows how much comes from there. casckit does not offer such files.
+- Parts of an old build may be nowhere any more. If the game needs them, the install stops before it writes anything and names
+  them. It goes on, says so, and notes it in `casckit-install.txt` if only the map editor, a shader cache or one of the lists
+  `size`, `patch-index` and `patch` is missing. Whether the client minds has not been tested yet.
 - The client is given no server to download from, so what is not installed, such as other languages, is missing in the game.
   With `--servers blizzard` it can fetch missing files itself, but it then contacts Blizzard at every start, and can hang
   there if a firewall drops the connection.
@@ -121,7 +125,7 @@ running.
 run the command again to go on. Data of the old build is not deleted, so the folder grows with every update.
 
 If the install already has that build, its program files are checked, and those that are missing or damaged are downloaded
-again. Game data is not repaired; [`casckit verify`](#casckit-verify) checks it. Installs of casckit 0.1.0 with a build up to
+again. `--mirror` works as for `install`. Game data is not repaired; [`casckit verify`](#casckit-verify) checks it. Installs of casckit 0.1.0 with a build up to
 5.0.15.95841 lack a small file, the patch config, without which the client does not start:
 `casckit update <folder> --build <n>` with the installed build adds it.
 

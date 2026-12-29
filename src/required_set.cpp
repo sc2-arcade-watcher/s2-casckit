@@ -61,7 +61,7 @@ std::expected<RequiredSet, std::string> selectRequired(
         if (record.eKey == Key{})
             return std::unexpected("the encoding table lacks " + record.path);
         if (file.starts_with("versions/") || file.starts_with("shaders/")) {
-            result.unchecked.push_back({record.cKey, record.eKey});
+            result.unchecked.push_back({record.cKey, record.eKey, record.path});
             continue;
         }
         ++result.records;

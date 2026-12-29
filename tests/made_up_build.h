@@ -216,6 +216,39 @@ struct World {
         setLive(number, "hero");
     }
 
+    /// Take a file off the server, but only once it has been asked whether files that no index lists
+    /// are there, so that the download itself breaks off. Returns the answers to put back.
+    std::deque<FakeHttp::Response> loseLater(const std::string& address) {
+        const auto kept = fake.answers.at(address);
+        const bool listed = std::ranges::any_of(looseIndex, [&](const IndexEntry& entry) {
+            return address == blobUrl(entry.eKey);
+        });
+        fake.answers[address] = {FakeHttp::status(404)};
+        if (!listed)
+            fake.answers[address].push_front(kept.front());
+        return kept;
+    }
+
+    /// Move a file from the server into the mirror in @p folder.
+    void moveToMirror(const fs::path& folder, const std::string& address) {
+        const auto at = fake.answers.find(address);
+        REQUIRE(at != fake.answers.end());
+        const fs::path path = folder / address.substr((kHost + "/tpr/x/").size());
+        fs::create_directories(path.parent_path());
+        std::ofstream(path, std::ios::binary) << textOf(at->second.front().body);
+        fake.answers.erase(at);
+    }
+
+    /// Move all files there.
+    void moveToMirror(const fs::path& folder) {
+        std::vector<std::string> addresses;
+        for (const auto& [address, answer] : fake.answers)
+            if (address.starts_with(kHost + "/tpr/x/"))
+                addresses.push_back(address);
+        for (const std::string& address : addresses)
+            moveToMirror(folder, address);
+    }
+
     /// Let the version server name pinned build @p number as the live one.
     void setLive(std::uint32_t number, const std::string& product = "s2") {
         const Pin& pin = *std::ranges::find(pins, product, &PinList::product)->find(number);
@@ -238,6 +271,13 @@ struct World {
     }
 
     /// Run `install`, or another command.
+    int run(const std::vector<std::string>& args, decltype(&runInstall) command = runInstall) {
+        return run(Args(args.begin(), args.end()), command);
+    }
+    int run(std::initializer_list<std::string_view> args,
+            decltype(&runInstall) command = runInstall) {
+        return run(Args(args), command);
+    }
     int run(const Args& args, decltype(&runInstall) command = runInstall) {
         out.str("");
         err.str("");

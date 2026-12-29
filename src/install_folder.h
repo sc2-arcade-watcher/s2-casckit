@@ -22,8 +22,8 @@ struct InstallMarker {
     std::string textLocale;  ///< Four letters, such as "enUS".
     std::string assetLocale; ///< Four letters.
     std::string product = "s2c"; ///< A known one. Early installs do not name it; they are all this.
-    /// The fields of the build config whose files no server had any more, separated by spaces: some
-    /// of size, patch-index and patch.
+    /// What no server had any more, separated by spaces: the fields size, patch-index and patch of the
+    /// build config, and paths of other files.
     std::string leftOut = {};
 
     bool operator==(const InstallMarker&) const = default;
