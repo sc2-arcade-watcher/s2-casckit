@@ -142,8 +142,9 @@ have to be unpacked. `--dry-run` only shows what would be added and replaced. Cl
 - `casckit update` refuses such an install; remove the overlay first, and add it again after the update.
 - Each run with changed files takes about 61 MB more, for new copies of the game's file tables. It is not freed
   again, and after about 230 such runs the store has no room for another.
-- Replacing files has been tested in the game with GameData XML, game texts, and textures of the same size and format as the
-  original. Files that Blizzard has encrypted, a part of the Nova missions, cannot be replaced.
+- Replacing files has been tested in the game with GameData XML, game texts, a screen layout (`.SC2Layout`), and textures of
+  the same size and format as the original. New textures of other sizes, used by that layout, work too. Files that Blizzard
+  has encrypted, a part of the Nova missions, cannot be replaced.
 
 ### `casckit verify`
 
