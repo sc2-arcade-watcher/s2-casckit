@@ -71,6 +71,7 @@ struct World {
     std::vector<IndexEntry> looseIndex;
     std::optional<casc::MndxBuilder> root;
     std::string moreConfig; ///< Further lines for the build config.
+    bool installByContent = false; ///< The build config names it only so, as before 4.x.
 
     /// Two lists that no server has, for the next build.
     void nameLostLists() {
@@ -182,8 +183,8 @@ struct World {
                                 "\npatch-archives = " + toHex(patchArchives.name) +
                                 "\npatch-file-index = " + toHex(patchFiles.name) + "\n";
         const std::string build =
-            "root = " + toHex(rootRow.cKey) + "\ninstall = " + toHex(install.cKey) + " " +
-            toHex(install.eKey) + "\nencoding = " + toHex(md5(table)) + " " +
+            "root = " + toHex(rootRow.cKey) + "\ninstall = " + toHex(install.cKey) +
+            (installByContent ? "" : " " + toHex(install.eKey)) + "\nencoding = " + toHex(md5(table)) + " " +
             toHex(tableBlob.eKey) + "\nencoding-size = " + std::to_string(table.size()) + " " +
             std::to_string(tableBlob.bytes.size()) + "\npatch = " + patchKey +
             "\npatch-size = 11\n" + moreConfig;

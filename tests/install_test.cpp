@@ -589,6 +589,22 @@ TEST_CASE("install and update take from a mirror what it has") {
     }
 }
 
+TEST_CASE("update finds the program files of a build that names its install manifest by content") {
+    World w(kEnough);
+    w.installByContent = true;
+    w.addGameFile("mods/a.sc2mod/base.sc2data", "build 400", World::Place::Loose);
+    w.addProgram("Support64/a.dll", "library of 400", World::Place::Loose);
+    w.publish(400);
+    const TempFolder folder;
+    const std::string target = folder.path.string();
+    REQUIRE(w.run({target}) == ExitOk);
+    REQUIRE(w.run({target, "--build", "400"}, runUpdate) == ExitOk);
+    CHECK(contains(w.out.str(), "already installed"));
+    fs::remove(folder.path / kExePath);
+    REQUIRE(w.run({target, "--build", "400"}, runUpdate) == ExitOk);
+    CHECK(textOf(readFile(folder.path / kExePath)) == "the program");
+}
+
 TEST_CASE("install finds an archive of the mirror that today's CDN config does not name") {
     World w(kEnough);
     const TempFolder folder;

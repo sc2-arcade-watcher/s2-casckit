@@ -460,16 +460,39 @@ std::optional<std::string> missingPatchConfig(const std::filesystem::path& folde
     return readLocalConfig(folder, key) ? std::nullopt : std::optional(key);
 }
 
+/// The blob of the file @p cKey, from the encoding table in @p store.
+static std::optional<Key> installedBlobOf(const StoreReader& store, const ConfigText& buildConfig,
+                                          const Key& cKey) {
+    const auto keys = buildConfig.words("encoding");
+    const auto tableCKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[0]);
+    const auto tableEKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
+    if (!tableCKey || !tableEKey)
+        return std::nullopt;
+    const auto blob = store.read(*tableEKey);
+    if (!blob)
+        return std::nullopt;
+    const auto content = decodeBlob("encoding table", *tableCKey, *blob);
+    const auto table = content ? casc::EncodingEditor::open(*content) : std::nullopt;
+    const auto file = table ? table->findFile(cKey) : std::nullopt;
+    return file && !file->blobs.empty() ? std::optional(file->blobs.front().eKey) : std::nullopt;
+}
+
 std::expected<std::vector<ClientFile>, ResolveError> installedPrograms(
     const std::filesystem::path& folder, const ConfigText& buildConfig) {
     const auto keys = buildConfig.words("install");
-    const auto cKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[0]);
-    const auto eKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
-    if (!cKey || !eKey)
+    const auto cKey = keys.empty() ? std::nullopt : keyFromHex(keys[0]);
+    auto eKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
+    if (!cKey || (keys.size() > 1 && !eKey))
         return unusable("the build config has no usable 'install'");
     const auto store = StoreReader::open(folder);
     if (!store)
         return std::unexpected(ResolveError{ExitDamaged, store.error()});
+    if (!eKey) // Old builds name it by its content only.
+        eKey = installedBlobOf(*store, buildConfig, *cKey);
+    if (!eKey)
+        return std::unexpected(ResolveError{
+            ExitDamaged, "cannot check the program files, because the store's encoding table cannot "
+                         "be read; 'casckit verify' lists the problems"});
     const auto blob = store->read(*eKey);
     if (!blob)
         return std::unexpected(
