@@ -54,6 +54,9 @@ public:
     /// Give @p key another value. Fails, and changes nothing, unless exactly one line has it.
     bool set(std::string_view key, std::string_view value);
 
+    /// A copy without the lines of @p fields and of their sizes, such as `size` and `size-size`.
+    ConfigText without(const std::vector<std::string>& fields) const;
+
     std::string text() const;
 
 private:

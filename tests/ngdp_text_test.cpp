@@ -75,3 +75,12 @@ TEST_CASE("ConfigText::set changes one line and nothing else") {
     CHECK(config.set("last", "x"));
     CHECK(config.text() == "# root = no\n\nroot = b c\nsize = 1 2\nsize = 3\nlast = x");
 }
+
+TEST_CASE("ConfigText::without leaves out fields with their sizes") {
+    const ConfigText config = ConfigText::parse(
+        "# size = no\n\nroot = a\nsize = 1 2\nsize-size = 3 4\nsizes = 5\npatch = 6\n"
+        "patch-size = 7\npatch-config = 8\n");
+    CHECK(config.without({"size", "patch", "missing"}).text() ==
+          "# size = no\n\nroot = a\nsizes = 5\npatch-config = 8\n");
+    CHECK(config.without({}).text() == config.text());
+}

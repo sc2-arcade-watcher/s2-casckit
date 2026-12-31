@@ -110,8 +110,11 @@ std::expected<NewBuild, ResolveError> fetchNewBuild(HttpClient& http, const Reso
     auto patchManifest = files->fetchPatchManifest(build.buildText);
     if (!patchManifest)
         return std::unexpected(patchManifest.error());
-    return NewBuild{std::move(*files), std::move(*needed), std::move(*patchIndexes),
-                    std::move(*patchConfig), std::move(*patchManifest)};
+    std::optional<RawFile> ownConfig;
+    if (needsOwnConfig(files->lost()))
+        ownConfig = makeOwnConfig(build.buildText, files->lost());
+    return NewBuild{std::move(*files),       std::move(*needed),        std::move(*patchIndexes),
+                    std::move(*patchConfig), std::move(*patchManifest), std::move(ownConfig)};
 }
 
 std::expected<void, ResolveError> useMirrors(HttpClient& http, const std::vector<fs::path>& folders,
@@ -205,6 +208,9 @@ std::string leftOut(const BuildFiles& files, const std::vector<std::string>& dro
     if (!words.empty())
         err << "casckit: no server has these parts of the build any more, so they are left out: "
             << text << "\n";
+    if (needsOwnConfig(files.lost()))
+        err << "casckit: the client gets a build config of its own that does not name them; all "
+               "other files are Blizzard's\n";
     return words;
 }
 
@@ -343,8 +349,8 @@ std::expected<void, ResolveError> fillStore(HttpClient& http, const NewBuild& ne
                                       std::pair(build.cdnConfig, build.cdnText.text())})
         if (!writer.addConfig(key, bytesOf(config)))
             return std::unexpected(failed("config " + key));
-    if (const auto& config = newBuild.patchConfig)
-        if (!writer.addConfig(config->key, config->bytes))
+    for (const std::optional<RawFile>& config : {newBuild.patchConfig, newBuild.ownConfig})
+        if (config && !writer.addConfig(config->key, config->bytes))
             return std::unexpected(failed("config " + config->key));
     for (const std::vector<RawFile>* const list : {&files.indexFiles(), &newBuild.patchIndexes})
         for (const RawFile& index : *list)

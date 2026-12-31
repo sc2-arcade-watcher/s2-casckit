@@ -57,13 +57,16 @@ std::string markerText(const InstallMarker& marker) {
            "cdn-config = " + marker.cdnConfig + "\n" +
            "text-locale = " + marker.textLocale + "\n" +
            "asset-locale = " + marker.assetLocale + "\n" +
-           (marker.leftOut.empty() ? "" : "left-out = " + marker.leftOut + "\n");
+           (marker.leftOut.empty() ? "" : "left-out = " + marker.leftOut + "\n") +
+           (marker.ownBuildConfig.empty() ? ""
+                                          : "own-build-config = " + marker.ownBuildConfig + "\n");
 }
 
 /// Fields that BuildFiles::lost() can have, and paths.
 bool isLeftOut(std::string_view text) {
     return !text.empty() && std::ranges::all_of(splitWords(text), [](std::string_view word) {
-        return word == "size" || word == "patch-index" || word == "patch" ||
+        return word == "size" || word == "patch-index" || word == "download" ||
+               word == "patch-config" || word == "patch" ||
                (word.contains('/') && !word.contains(".."));
     });
 }
@@ -110,6 +113,8 @@ std::expected<InstallMarker, std::string> parseMarker(std::string_view text) {
     marker.assetLocale = field("asset-locale", isLocale);
     if (countOf("left-out") > 0)
         marker.leftOut = field("left-out", isLeftOut);
+    if (countOf("own-build-config") > 0)
+        marker.ownBuildConfig = field("own-build-config", isHexKey);
     if (!problem.empty())
         return std::unexpected(problem);
     return marker;
@@ -402,8 +407,8 @@ std::string buildInfoText(const InstallMarker& build, const std::string& cdnPath
            "Tags!STRING:0|Armadillo!STRING:0|Last Activated!STRING:0|Version!STRING:0|"
            "KeyRing!HEX:16|Product!STRING:0\n"
            "us|1|" +
-           build.buildConfig + "|" + build.cdnConfig + "|||" + cdnPath + "|" + servers.hosts + "|" +
-           servers.servers + "|Windows US? " + build.assetLocale + " speech?:Windows US? " +
+           clientConfigOf(build) + "|" + build.cdnConfig + "|||" + cdnPath + "|" +
+           servers.hosts + "|" + servers.servers + "|Windows US? " + build.assetLocale + " speech?:Windows US? " +
            build.textLocale + " text?|||" + build.version + "||\n";
 }
 

@@ -240,6 +240,7 @@ std::expected<void, ResolveError> installAll(HttpClient& http, InstallOptions op
         return std::unexpected(dropped.error());
     printNeeded(newBuild->needed, locales, out);
     (*marker)->leftOut = leftOut(newBuild->files, *dropped, err);
+    (*marker)->ownBuildConfig = newBuild->ownConfig ? newBuild->ownConfig->key : "";
 
     const auto checkSpace = [&](const casc::RawStoreWriter* writer) {
         return spaceProblem(*newBuild, writer, options.folder, environment.space);

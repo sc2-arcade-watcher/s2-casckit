@@ -86,7 +86,7 @@ std::expected<ResolvedBuild, ResolveError> findTarget(HttpClient& http,
 std::expected<void, ResolveError> checkUnchanged(HttpClient& http, const ResolveOptions& options,
                                                  const InstalledBuild& installed,
                                                  const std::vector<PinList>& pins) {
-    if (installed.buildConfig == installed.marker.buildConfig)
+    if (installed.buildConfig == clientConfigOf(installed.marker))
         return {};
     const auto served = reopenBuild(
         http, options, {0, installed.version, installed.buildConfig, installed.cdnConfig}, pins);
@@ -140,11 +140,13 @@ std::expected<bool, ResolveError> repairPrograms(HttpClient& http, const Resolve
     return true;
 }
 
-/// Bring back the patch config of the installed build. casckit 0.1.0 did not install it.
+/// Bring back the patch config that @p buildConfig names, that of the client. casckit 0.1.0 did not
+/// install it.
 /// @return Whether it was missing or damaged.
 std::expected<bool, ResolveError> repairPatchConfig(HttpClient& http, const ResolvedBuild& build,
+                                                    const ConfigText& buildConfig,
                                                     const fs::path& folder, std::ostream& out) {
-    const auto key = missingPatchConfig(folder, build.buildText);
+    const auto key = missingPatchConfig(folder, buildConfig);
     if (!key)
         return false;
     const auto body =
@@ -207,19 +209,24 @@ std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions opti
                          installed->marker.textLocale,
                          installed->marker.assetLocale,
                          target->product};
+    const auto clientConfig = readLocalConfig(options.folder, installed->buildConfig);
+    const bool own = clientConfig && isOwnConfigOf(*clientConfig, target->buildText);
     // The CDN config changes without a new build. Only a client that downloads needs the new one.
-    if (target->buildConfig == installed->buildConfig &&
+    if ((own || target->buildConfig == installed->buildConfig) &&
         (offline || target->cdnConfig == installed->cdnConfig)) {
         marker.cdnConfig = installed->cdnConfig;
         if (marker.buildConfig == installed->marker.buildConfig)
             marker.leftOut = installed->marker.leftOut;
+        if (own)
+            marker.ownBuildConfig = installed->buildConfig;
         if (marker != installed->marker) {
             // An update was stopped after its last change to the store.
             if (const std::string problem = writeMarker(options.folder, marker); !problem.empty())
                 return badFolder(problem);
             out << "finished the update of an earlier run" << std::endl;
         }
-        const auto config = repairPatchConfig(http, *target, options.folder, out);
+        const auto config = repairPatchConfig(
+            http, *target, own ? *clientConfig : target->buildText, options.folder, out);
         if (!config)
             return std::unexpected(config.error());
         const auto repaired = repairPrograms(http, *target, options.folder, marker.leftOut,
@@ -253,6 +260,7 @@ std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions opti
         return std::unexpected(dropped.error());
     printNeeded(newBuild->needed, locales, out);
     marker.leftOut = leftOut(newBuild->files, *dropped, err);
+    marker.ownBuildConfig = newBuild->ownConfig ? newBuild->ownConfig->key : "";
     if (const std::string problem =
             spaceProblem(*newBuild, &*writer, options.folder, environment.space);
         !problem.empty())

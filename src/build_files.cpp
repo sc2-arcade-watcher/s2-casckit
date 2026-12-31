@@ -304,7 +304,7 @@ std::expected<WantedBlobs, ResolveError> BuildFiles::configBlobs(
 
 std::expected<void, ResolveError> BuildFiles::dropLost(const ConfigText& buildConfig,
                                                        WantedBlobs& wanted) {
-    for (const std::string field : {"size", "patch-index"}) {
+    for (const std::string field : {"size", "patch-index", "download"}) {
         const auto words = buildConfig.words(field);
         const auto eKey = words.size() < 2 ? std::nullopt : keyFromHex(words[1]);
         const auto blob = eKey ? wanted.find(*eKey) : wanted.end();
@@ -333,8 +333,15 @@ std::expected<std::optional<RawFile>, ResolveError> BuildFiles::fetchPatchConfig
     const std::string key(words[0]);
     if (!isHexKey(key))
         return unusable("the build config has no usable 'patch-config'");
-    auto body = http_->get(cdnUrls(*cdn_, "config", key),
-                           [&](const Body& bytes) { return md5Hex(bytes) == key; });
+    const auto urls = cdnUrls(*cdn_, "config", key);
+    const auto isGood = [&](const Body& bytes) { return md5Hex(bytes) == key; };
+    auto body = http_->get(urls, isGood);
+    if (!body && body.error().failure == FetchFailure::Missing)
+        body = http_->get(urls, isGood); // As in dropLost().
+    if (!body && body.error().failure == FetchFailure::Missing) {
+        lost_.push_back("patch-config");
+        return std::nullopt;
+    }
     if (!body)
         return std::unexpected(toError("patch config " + key, body.error()));
     return RawFile{key, std::move(*body)};
@@ -450,6 +457,25 @@ std::expected<ConfigText, ResolveError> readLocalConfig(const std::filesystem::p
         return std::unexpected(
             ResolveError{ExitDamaged, "the build config " + key + " is missing or damaged"});
     return ConfigText::parse(std::string(text.begin(), text.end()));
+}
+
+bool needsOwnConfig(const std::vector<std::string>& lost) {
+    return std::ranges::contains(lost, "patch-config") || std::ranges::contains(lost, "download");
+}
+
+RawFile makeOwnConfig(const ConfigText& buildConfig, const std::vector<std::string>& lost) {
+    const std::string text = buildConfig.without(lost).text();
+    Body bytes(text.begin(), text.end());
+    std::string key = md5Hex(bytes);
+    return {std::move(key), std::move(bytes)};
+}
+
+bool isOwnConfigOf(const ConfigText& config, const ConfigText& buildConfig) {
+    std::vector<std::string> lost;
+    for (const char* const field : {"size", "patch-index", "download", "patch-config", "patch"})
+        if (buildConfig.value(field) && !config.value(field))
+            lost.emplace_back(field);
+    return needsOwnConfig(lost) && buildConfig.without(lost).text() == config.text();
 }
 
 std::optional<std::string> missingPatchConfig(const std::filesystem::path& folder,

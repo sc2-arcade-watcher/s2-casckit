@@ -372,6 +372,7 @@ std::expected<void, ResolveError> writeStore(const fs::path& folder,
         return failed("the build config");
     InstallMarker build = installed.marker;
     build.buildConfig = buildConfig;
+    build.ownBuildConfig.clear();
     build.cdnConfig = installed.cdnConfig;
     const std::string info = buildInfoText(build, installed.cdnPath, installed.servers);
     if (!writer->finish(std::vector<std::uint8_t>(info.begin(), info.end())))
@@ -416,8 +417,8 @@ std::expected<void, ResolveError> overlay(const OverlayOptions& options,
 
     if (options.remove) {
         if (hasOverlay(*installed))
-            if (auto done = writeStore(options.folder, *installed, installed->marker.buildConfig,
-                                       {});
+            if (auto done = writeStore(options.folder, *installed,
+                                       clientConfigOf(installed->marker), {});
                 !done)
                 return done;
         out << (hasOverlay(*installed) ? "removed" : "there is no overlay") << std::endl;
@@ -430,7 +431,7 @@ std::expected<void, ResolveError> overlay(const OverlayOptions& options,
     const auto store = StoreReader::open(options.folder);
     if (!store)
         return std::unexpected(damaged(store.error()));
-    auto original = readOriginal(options.folder, *store, installed->marker.buildConfig);
+    auto original = readOriginal(options.folder, *store, clientConfigOf(installed->marker));
     if (!original)
         return std::unexpected(original.error());
     const auto made = makeOverlay(*original, *store, *files, out);

@@ -22,12 +22,19 @@ struct InstallMarker {
     std::string textLocale;  ///< Four letters, such as "enUS".
     std::string assetLocale; ///< Four letters.
     std::string product = "s2c"; ///< A known one. Early installs do not name it; they are all this.
-    /// What no server had any more, separated by spaces: the fields size, patch-index and patch of the
-    /// build config, and paths of other files.
+    /// What no server had any more, separated by spaces: the fields size, patch-index, download,
+    /// patch-config and patch of the build config, and paths of other files.
     std::string leftOut = {};
+    /// Key of the build config that casckit made for the client, or empty: see makeOwnConfig().
+    std::string ownBuildConfig = {};
 
     bool operator==(const InstallMarker&) const = default;
 };
+
+/// The build config that the client is to use if there is no overlay.
+inline const std::string& clientConfigOf(const InstallMarker& marker) {
+    return marker.ownBuildConfig.empty() ? marker.buildConfig : marker.ownBuildConfig;
+}
 
 /// Write a config file, which is named by its key, into the store in @p folder. One with this name
 /// is replaced.
@@ -91,11 +98,11 @@ struct InstalledBuild {
     std::string cdnPath;
 };
 
-/// Whether the client uses a changed build of `casckit overlay`. The marker then still names
-/// Blizzard's build. After a stopped update it is the version that differs.
+/// Whether the client uses a changed build of `casckit overlay`. The marker does not name it. After
+/// a stopped update it is the version that differs.
 inline bool hasOverlay(const InstalledBuild& installed) {
     return installed.version == installed.marker.version &&
-           installed.buildConfig != installed.marker.buildConfig;
+           installed.buildConfig != clientConfigOf(installed.marker);
 }
 
 /// Read it, or why @p folder has none. Changes nothing.

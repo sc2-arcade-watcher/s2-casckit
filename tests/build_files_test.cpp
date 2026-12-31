@@ -218,7 +218,7 @@ TEST_CASE("configBlobs reports fields that are missing, not keys or not in the t
     CHECK(contains(run(required() + "download = " + hex(9)), "lacks the download manifest"));
 }
 
-TEST_CASE("dropLost takes out the size and patch lists that no server has") {
+TEST_CASE("dropLost takes out the lists that no server has") {
     World w;
     BuildFiles files = w.open();
     const ConfigText text =
@@ -227,19 +227,24 @@ TEST_CASE("dropLost takes out the size and patch lists that no server has") {
     WantedBlobs wanted = *files.configBlobs(text);
     const std::string size = World::url("data", hex(15));
     const std::string patchIndex = World::url("data", hex(16));
+    const std::string download = World::url("data", hex(13));
     w.fake.requests.clear();
 
-    SECTION("both are gone, and nothing else is asked for") {
+    SECTION("all are gone, and nothing else is asked for") {
+        const std::size_t before = wanted.size();
         REQUIRE(files.dropLost(text, wanted));
+        CHECK_FALSE(wanted.contains(keyNumber(13)));
         CHECK_FALSE(wanted.contains(keyNumber(15)));
         CHECK_FALSE(wanted.contains(keyNumber(16)));
-        CHECK(wanted.contains(keyNumber(13)));
-        CHECK(files.lost() == std::vector<std::string>{"size", "patch-index"});
+        CHECK(wanted.size() == before - 3);
+        CHECK(files.lost() == std::vector<std::string>{"size", "patch-index", "download"});
         // One wrong answer is not enough.
-        CHECK(w.fake.requests == std::vector<std::string>{size, size, patchIndex, patchIndex});
+        CHECK(w.fake.requests == std::vector<std::string>{size, size, patchIndex, patchIndex,
+                                                          download, download});
     }
     SECTION("they are there") {
         w.serve(size, bytesOf("x"));
+        w.serve(download, bytesOf("x"));
         w.fake.answers[patchIndex] = {FakeHttp::status(404), FakeHttp::ok("x")};
         const WantedBlobs before = wanted;
         REQUIRE(files.dropLost(text, wanted));

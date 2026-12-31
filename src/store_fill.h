@@ -54,6 +54,7 @@ struct NewBuild {
     std::vector<RawFile> patchIndexes;
     std::optional<RawFile> patchConfig;
     std::optional<RawFile> patchManifest;
+    std::optional<RawFile> ownConfig; ///< See makeOwnConfig().
 };
 
 /// Download it. @p http and @p build must outlive the result.
@@ -74,7 +75,8 @@ std::expected<std::vector<std::string>, ResolveError> dropMissing(
     HttpClient& http, const BuildFiles& files, Needed& needed, const std::filesystem::path& folder,
     const whiteout::storages::casc::RawStoreWriter* writer);
 
-/// Say which files the build is left without, if any: BuildFiles::lost() and @p dropped.
+/// Say which files the build is left without, if any: BuildFiles::lost() and @p dropped. Say also
+/// if needsOwnConfig().
 /// @return Them as InstallMarker::leftOut has them.
 std::string leftOut(const BuildFiles& files, const std::vector<std::string>& dropped,
                     std::ostream& err);

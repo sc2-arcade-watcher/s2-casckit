@@ -114,6 +114,17 @@ std::vector<std::string_view> ConfigText::words(std::string_view key) const {
     return splitWords(value(key).value_or(""));
 }
 
+ConfigText ConfigText::without(const std::vector<std::string>& fields) const {
+    ConfigText result = *this;
+    std::erase_if(result.lines_, [&](const std::string& line) {
+        const std::string_view key = keyOf(line);
+        return std::ranges::any_of(fields, [&](const std::string& field) {
+            return key == field || key == field + "-size";
+        });
+    });
+    return result;
+}
+
 std::string ConfigText::text() const {
     std::string text;
     for (std::size_t i = 0; i < lines_.size(); ++i) {

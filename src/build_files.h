@@ -86,18 +86,20 @@ public:
     /// `install`; `download`, `size` and `patch-index` may be absent.
     std::expected<WantedBlobs, ResolveError> configBlobs(const ConfigText& buildConfig) const;
 
-    /// Take the manifests named by `size` and `patch-index` out of @p wanted if no server has them
-    /// any more, as is the case for most builds that are no longer offered. See lost().
+    /// Take the manifests named by `size`, `patch-index` and `download` out of @p wanted if no
+    /// server has them any more, as is the case for most builds that are no longer offered. See
+    /// lost().
     std::expected<void, ResolveError> dropLost(const ConfigText& buildConfig, WantedBlobs& wanted);
 
-    /// The build config's fields whose files dropLost() and fetchPatchManifest() found to be gone.
+    /// The build config's fields whose files dropLost(), fetchPatchConfig() and
+    /// fetchPatchManifest() found to be gone.
     const std::vector<std::string>& lost() const {
         return lost_;
     }
 
-    /// Download the file named by `patch-config`, or nullopt if there is none. The client reads it
-    /// at every start and does not start without it, although it never patches an install that is
-    /// complete.
+    /// Download the file named by `patch-config`, or nullopt if there is none or no server has it
+    /// any more. The client reads it at every start, although it never patches an install that is
+    /// complete, and does not start without it unless the build config has no such field.
     std::expected<std::optional<RawFile>, ResolveError> fetchPatchConfig(
         const ConfigText& buildConfig);
 
@@ -151,6 +153,17 @@ std::expected<std::vector<ClientFile>, ResolveError> fetchClientFileList(
 /// A build config that the install in @p folder has, if it matches its key.
 std::expected<ConfigText, ResolveError> readLocalConfig(const std::filesystem::path& folder,
                                                         const std::string& key);
+
+/// Whether the client may not start with Blizzard's build config if the files of the fields @p lost
+/// are missing. Without `patch-config` it does not. For `download` that is not known.
+bool needsOwnConfig(const std::vector<std::string>& lost);
+
+/// The build config that casckit makes for the client if needsOwnConfig(): @p buildConfig without
+/// the fields @p lost.
+RawFile makeOwnConfig(const ConfigText& buildConfig, const std::vector<std::string>& lost);
+
+/// Whether @p config is what makeOwnConfig() can have made of @p buildConfig.
+bool isOwnConfigOf(const ConfigText& config, const ConfigText& buildConfig);
 
 /// The key of the patch config that @p buildConfig names, if the install in @p folder lacks it or
 /// has it damaged.

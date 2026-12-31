@@ -505,6 +505,124 @@ TEST_CASE("install goes on without lists that no server has any more") {
     }
 }
 
+/// An install of build 400, whose patch config and download list no server has, and with them its
+/// size list and patch manifest.
+struct WithOwnConfig : World {
+    TempFolder temp;
+    std::string target = (temp.path / "game").string();
+    std::string original; ///< Blizzard's build config.
+    std::string own;
+    std::string ownText;
+    std::string patch = url("patch", toHex(keyNumber(3)));
+
+    WithOwnConfig() : World(kEnough) {
+        const std::string patchConfig = namePatchConfig();
+        fake.answers.erase(url("config", patchConfig));
+        moreConfig = "download = " + toHex(keyNumber(7)) + " " + toHex(keyNumber(17)) +
+                     "\ndownload-size = 5 6\n" + moreConfig + "build-name = B400\nsize = " +
+                     toHex(keyNumber(5)) + " " + toHex(keyNumber(15)) + "\n";
+        change("400");
+        publish(400);
+        fake.answers.erase(patch);
+        original = pins[0].find(400)->buildConfig;
+        const auto text = ConfigText::parse(textOf(fake.answers[url("config", original)][0].body));
+        ownText = text.without({"download", "patch-config", "size", "patch"}).text();
+        own = md5Hex(bytesOf(ownText));
+        REQUIRE(own != original);
+        REQUIRE(contains(ownText, "build-name = B400\n"));
+    }
+    void change(const std::string& build) {
+        addGameFile("mods/a.sc2mod/base.sc2data", "build " + build, Place::Loose);
+        addProgram("Support64/a.dll", "library of " + build, Place::Loose);
+    }
+    std::string config(const std::string& key) const {
+        return textOf(readFile(fs::path(target) / "SC2Data/config" / key.substr(0, 2) /
+                               key.substr(2, 2) / key));
+    }
+    void checkGood() {
+        const auto installed = readInstalled(target);
+        REQUIRE(installed);
+        CHECK(installed->buildConfig == own);
+        CHECK(installed->marker.buildConfig == original);
+        CHECK(installed->marker.ownBuildConfig == own);
+        CHECK(installed->marker.leftOut == "size download patch-config patch");
+        CHECK_FALSE(hasOverlay(*installed));
+        CHECK(config(own) == ownText);
+        CHECK(md5Hex(bytesOf(config(original))) == original);
+        std::ostringstream report;
+        const int code = runVerify({target}, false, report, report);
+        INFO(report.str());
+        CHECK(code == ExitOk);
+    }
+};
+
+TEST_CASE("a client gets a build config without the files it would miss, if no server has them") {
+    WithOwnConfig w;
+    const int dry = w.run({"--dry-run"});
+    INFO(w.err.str());
+    REQUIRE(dry == ExitOk);
+    CHECK(contains(w.err.str(), "size, download, patch-config, patch"));
+    CHECK(contains(w.err.str(), "a build config of its own"));
+
+    REQUIRE(w.run({w.target}) == ExitOk);
+    CHECK(contains(w.err.str(), "a build config of its own"));
+    w.checkGood();
+
+    SECTION("update knows it as installed, and brings back programs") {
+        REQUIRE(w.run({w.target, "--build", "400"}, runUpdate) == ExitOk);
+        CHECK(contains(w.out.str(), "already installed"));
+        fs::remove(fs::path(w.target) / kExePath);
+        REQUIRE(w.run({w.target, "--build", "400"}, runUpdate) == ExitOk);
+        CHECK(textOf(readFile(fs::path(w.target) / kExePath)) == "the program");
+        w.checkGood();
+    }
+    SECTION("an update to a whole build uses Blizzard's again, and one back does not") {
+        w.moreConfig.clear();
+        w.change("500");
+        w.fake.answers[w.patch] = {FakeHttp::ok("PA, made up")};
+        w.publish(500);
+        REQUIRE(w.run({w.target, "--build", "500"}, runUpdate) == ExitOk);
+        CHECK(readInstalled(w.target)->buildConfig == w.pins[0].find(500)->buildConfig);
+        CHECK(readMarker(w.target)->ownBuildConfig.empty());
+
+        const std::string marker = textOf(readFile(fs::path(w.target) / "casckit-install.txt"));
+        w.fake.answers.erase(w.patch);
+        REQUIRE(w.run({w.target, "--build", "400"}, runUpdate) == ExitOk);
+        w.checkGood();
+
+        // As if it had been stopped just before it wrote the marker.
+        std::ofstream(fs::path(w.target) / "casckit-install.txt", std::ios::binary) << marker;
+        REQUIRE(w.run({w.target, "--build", "400"}, runUpdate) == ExitOk);
+        CHECK(contains(w.out.str(), "finished the update"));
+        CHECK(readMarker(w.target)->ownBuildConfig == w.own);
+        CHECK(readMarker(w.target)->buildConfig == w.original);
+    }
+    SECTION("an overlay starts from it and goes back to it") {
+        const fs::path files = w.temp.path / "files";
+        fs::create_directories(files / "mods/a.sc2mod/base.sc2data");
+        std::ofstream(files / "mods/a.sc2mod/base.sc2data/units.xml") << "changed units";
+        std::ostringstream out, err;
+        const std::string name = files.string();
+        REQUIRE(runOverlay({w.target, name}, out, err, w.environment) == ExitOk);
+        const auto changed = readInstalled(w.target);
+        CHECK(hasOverlay(*changed));
+        CHECK_FALSE(contains(w.config(changed->buildConfig), "patch-config"));
+        CHECK(w.run({w.target, "--build", "400"}, runUpdate) == ExitFolder);
+        REQUIRE(runOverlay({w.target, "--remove"}, out, err, w.environment) == ExitOk);
+        w.checkGood();
+    }
+}
+
+TEST_CASE("an interrupted install with a build config of its own goes on") {
+    WithOwnConfig w;
+    const std::string address = World::blobUrl(w.eKeyOf["file0"]);
+    const auto kept = w.loseLater(address);
+    REQUIRE(w.run({w.target}) != ExitOk);
+    w.fake.answers[address] = kept;
+    REQUIRE(w.run({w.target}) == ExitOk);
+    w.checkGood();
+}
+
 TEST_CASE("the patch config is part of an install, as the client does not start without it") {
     World w(kEnough);
     const std::string key = w.namePatchConfig();
@@ -516,12 +634,12 @@ TEST_CASE("the patch config is part of an install, as the client does not start 
     const fs::path file =
         folder.path / "SC2Data/config" / key.substr(0, 2) / key.substr(2, 2) / key;
 
-    SECTION("a build without it is refused before anything is written") {
-        w.fake.answers.erase(World::url("config", key));
-        CHECK(w.run({target}) == ExitBuildNotUsable);
+    SECTION("a server that cannot be asked for it stops the install before anything is written") {
+        w.fake.answers[World::url("config", key)] = {FakeHttp::status(503)};
+        CHECK(w.run({target}) == ExitNetwork);
         CHECK(contains(w.err.str(), "patch config " + key));
         CHECK(fs::is_empty(folder.path));
-        CHECK(w.run({"--dry-run"}) == ExitBuildNotUsable);
+        CHECK(w.run({"--dry-run"}) == ExitNetwork);
     }
     SECTION("verify misses it, and update brings it back") {
         REQUIRE(w.run({target}) == ExitOk);
