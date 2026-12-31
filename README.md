@@ -106,7 +106,8 @@ If it is interrupted, run it again with the same folder. It goes on with the sam
   files are checked like downloads. `--dry-run` shows how much comes from there. casckit does not offer such files.
 - Parts of an old build may be nowhere any more. If the game needs them, the install stops before it writes anything and names
   them. It goes on, says so, and notes it in `casckit-install.txt` if only the map editor, a shader cache or one of the lists
-  `size`, `patch-index` and `patch` is missing. Whether the client minds has not been tested yet.
+  `size`, `patch-index` and `patch` is missing. 5.0.13.92440 from such a folder, without `size` and `patch-index`, starts
+  offline to its login screen and plays a map; other old builds have not been started yet.
 - The client is given no server to download from, so what is not installed, such as other languages, is missing in the game.
   With `--servers blizzard` it can fetch missing files itself, but it then contacts Blizzard at every start, and can hang
   there if a firewall drops the connection.
