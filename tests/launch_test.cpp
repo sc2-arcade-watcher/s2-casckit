@@ -21,10 +21,13 @@ using casckit::LauncherMemory;
 
 namespace {
 
-void put(const fs::path& path) {
+void put(const fs::path& path, const std::string& content = "x") {
     fs::create_directories(path.parent_path());
-    std::ofstream(path) << "x";
+    std::ofstream(path, std::ios::binary) << content;
 }
+
+/// A program that can load maps has this in it.
+const std::string kWithApi = "x SC2APIProtocol x";
 
 /// A client that does its side of the handshake while the launcher waits.
 struct FakeSystem final : casckit::ClientSystem {
@@ -34,6 +37,9 @@ struct FakeSystem final : casckit::ClientSystem {
     std::chrono::milliseconds answersAt = 300ms;
     std::optional<std::chrono::milliseconds> endsAt;
     bool finishes = true;
+    std::chrono::milliseconds windowAt = 0ms;
+    std::optional<std::chrono::milliseconds> messageAt;
+    std::chrono::milliseconds messageUntil = 24h;
 
     std::optional<casckit::ClientProgram> started;
     std::chrono::milliseconds now = 0ms;
@@ -67,6 +73,13 @@ struct FakeSystem final : casckit::ClientSystem {
     }
     std::optional<std::uint32_t> exitCode() override {
         return endsAt && now >= *endsAt ? std::optional(47u) : std::nullopt;
+    }
+    casckit::ClientWindow window() override {
+        if (now >= windowAt)
+            return {casckit::ClientWindow::Kind::Game, ""};
+        if (messageAt && now >= *messageAt && now < messageUntil)
+            return {casckit::ClientWindow::Kind::Message, "no data"};
+        return {};
     }
     std::expected<std::uint16_t, std::string> freePort() override {
         if (!portProblem.empty())
@@ -108,7 +121,7 @@ struct Install {
 
     explicit Install(std::uint32_t build = 300) {
         put(folder / "Support64/a.dll");
-        put(folder / "Versions/Base300/SC2_x64.exe");
+        put(folder / "Versions/Base300/SC2_x64.exe", kWithApi);
         install(build);
     }
     void install(std::uint32_t build) {
@@ -353,6 +366,70 @@ TEST_CASE("launch warns if the client leaves the handshake open") {
     CHECK(i.says("warning"));
 }
 
+TEST_CASE("launch waits for the client's window") {
+    Install i;
+    SECTION("it opens late") {
+        i.system.windowAt = 25s;
+        CHECK(i.launch() == casckit::ExitOk);
+        CHECK(i.system.now == 25s);
+        CHECK(i.err.str().empty());
+    }
+    SECTION("a message goes away by itself") {
+        i.system.windowAt = 25s;
+        i.system.messageAt = 12s;
+        i.system.messageUntil = 13s;
+        CHECK(i.launch() == casckit::ExitOk);
+        CHECK(i.err.str().empty());
+    }
+    SECTION("it does not open") {
+        i.system.windowAt = 1h;
+        CHECK(i.launch() == casckit::ExitOk);
+        CHECK(i.says("warning: the client runs, but has not opened a window"));
+        CHECK(i.system.now < 2min);
+    }
+    CHECK(i.out.str().ends_with("\nstarted\n"));
+}
+
+TEST_CASE("launch reports that the client shows only a message") {
+    Install i;
+    i.system.windowAt = 1h;
+    SECTION("at once") { i.system.messageAt = 1s; }
+    SECTION("late") { i.system.messageAt = 30s; }
+    CHECK(i.launch() == casckit::ExitNotStarted);
+    INFO(i.err.str());
+    CHECK(i.says("the client shows only a message: no data"));
+    CHECK(i.system.now < 40s);
+    CHECK(i.out.str().find("started") == std::string::npos);
+}
+
+TEST_CASE("launch reports a client that ends before it opens a window") {
+    Install i;
+    i.system.windowAt = 1h;
+    i.system.endsAt = 20s;
+    CHECK(i.launch() == casckit::ExitNotStarted);
+    CHECK(i.says("ended with code 47 before it opened a window"));
+}
+
+TEST_CASE("launch --map refuses a client that cannot be told to load one") {
+    Install i;
+    const fs::path map = i.temporary.path / "a.SC2Map";
+    put(map);
+    const fs::path program = i.folder / "Versions/Base300/SC2_x64.exe";
+    put(program, "x SC2APIProtoco");
+    CHECK(i.launch({"--map", map.string()}) == casckit::ExitBuildNotUsable);
+    CHECK(i.says("5.0.1.300 cannot load a map"));
+    CHECK_FALSE(i.system.started);
+    CHECK(i.launch() == casckit::ExitOk);
+
+    // Wherever it is in the program.
+    for (const std::size_t before : {0, (1 << 20) - 14, (1 << 20) - 5, 1 << 20, 3'000'000}) {
+        INFO(before);
+        i.system = {};
+        put(program, std::string(before, 'x') + "SC2APIProtocol");
+        CHECK(i.launch({"--map", map.string()}) == casckit::ExitOk);
+    }
+}
+
 TEST_CASE("launch --map loads a map and leaves the client alone") {
     Install i;
     const fs::path map = i.temporary.path / "my map.SC2Map";
@@ -406,6 +483,11 @@ TEST_CASE("launch --map says why there is no match") {
     SECTION("it ends before it listens") {
         i.system.endsAt = 300ms;
         reason = "ended with code 47 before it could load the map";
+    }
+    SECTION("it shows only a message") {
+        i.system.listensAt = i.system.windowAt = 1h;
+        i.system.messageAt = 1s;
+        reason = "the client shows only a message: no data";
     }
     SECTION("it never listens") {
         i.system.listensAt = 1h;

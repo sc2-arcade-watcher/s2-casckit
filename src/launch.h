@@ -43,6 +43,17 @@ struct ClientProgram {
 std::expected<ClientProgram, std::string> findClient(const std::filesystem::path& folder,
                                                      const InstalledBuild& installed);
 
+/// What the client shows.
+struct ClientWindow {
+    enum class Kind {
+        None,
+        Message, ///< Nothing but a message box.
+        Game,
+    };
+    Kind kind = Kind::None;
+    std::string message; ///< The text of the message box, UTF-8.
+};
+
 /// What launching needs from Windows. One object starts one client.
 class ClientSystem {
 public:
@@ -57,6 +68,7 @@ public:
     /// The exit code of the started program, if it has ended.
     virtual std::optional<std::uint32_t> exitCode() = 0;
     virtual void wait(std::chrono::milliseconds time) = 0;
+    virtual ClientWindow window() = 0;
 
     // The client's interface for programs, which it offers if it is started with -listen.
 

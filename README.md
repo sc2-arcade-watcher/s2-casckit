@@ -196,8 +196,9 @@ started
 ```
 
 Starts the client of an install that casckit made, without the Battle.net app and in the installed languages. It gets as far as
-the login screen, see [above](#casckit-install). The command ends when the client has run for ten seconds; the client goes on.
-If the client does not start, the exit code is 8 and the reason is printed.
+the login screen, see [above](#casckit-install). The command ends when the client has run for ten seconds and
+shows its window; the client goes on. If it does not start, or shows only a message box, the exit code is 8 and the reason is
+printed.
 
 Only the Windows program can do this. It needs a desktop session with graphics: started over SSH or from a service, the client
 ends at once. Starting the real client inside Wine has not been tested.
@@ -212,6 +213,8 @@ with `casckit overlay`. If the client says that dependencies "are no longer avai
 
 - It uses the client's own interface for programs, which Blizzard has [published](https://github.com/Blizzard/s2client-proto)
   and which only programs on the same computer can reach. It stays open while the client runs.
+- 3.0.5.39117 does not have that interface yet, so `--map` is refused there. All builds from 4.1.2 on that were looked at have
+  it.
 - The screen can stay black after a match, instead of the score screen: close the client with Alt+F4.
 - Do not use Restart in the menu of the game, which crashes the client. Run the command again.
 - The menus, the campaign, lobbies of custom games and everything online are not reached this way.

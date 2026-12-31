@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <fstream>
 #include <ostream>
 #include <system_error>
 
@@ -40,7 +41,7 @@ constexpr std::string_view kHelp = R"(usage: casckit launch <folder>
 
 Start the client in an install folder, without the Battle.net app, in the
 languages that are installed. The command ends when the client has run for ten
-seconds; the client goes on.
+seconds and shows its window; the client goes on.
 
 The client starts up to its login screen. With --map it starts a match on that
 map instead, against the computer and without a login, and the command ends when
@@ -53,7 +54,8 @@ the match runs. Only the Windows program can do this.
   --help         print this text
 
 exit codes: 0 ok, 2 usage, or not the Windows program, 4 the map cannot be used,
-            5 folder not usable, 8 the client did not start, or ended at once
+            5 folder not usable, 8 the client did not start, ended at once, or
+            shows only a message
 )";
 
 constexpr auto kStep = 100ms;
@@ -62,6 +64,9 @@ constexpr auto kAnswerTime = 60s;
 constexpr auto kWatchTime = 10s;
 constexpr auto kConnectStep = 500ms;
 constexpr auto kListenTime = 3min;
+constexpr auto kWindowTime = 60s;
+/// A message box that is gone after this time does not count.
+constexpr auto kMessageTime = 2s;
 
 /// In the order of the client's numbers for them, which start at 1.
 constexpr std::array<std::string_view, 4> kRaces = {"terran", "zerg", "protoss", "random"};
@@ -82,7 +87,35 @@ std::string endedText(std::uint32_t code) {
     return "the client ended with code " + std::to_string(static_cast<std::int32_t>(code));
 }
 
-/// Start @p client and take it through the handshake.
+/// The problem if a message box is all that the client shows. That is how old clients say that game
+/// data is missing, and they go on running.
+std::string messageProblem(ClientSystem& system) {
+    if (system.window().kind != ClientWindow::Kind::Message)
+        return {};
+    system.wait(kMessageTime);
+    const ClientWindow window = system.window();
+    return window.kind == ClientWindow::Kind::Message
+               ? "the client shows only a message: " + window.message
+               : "";
+}
+
+/// Whether the client in @p program has the interface that --map needs, which 3.0.5 did not have.
+/// The name of its messages is in the program then.
+bool canLoadMaps(const fs::path& program) {
+    constexpr std::string_view kName = "SC2APIProtocol";
+    std::ifstream in(program, std::ios::binary);
+    std::string text;
+    std::string part(1 << 20, '\0');
+    while (in.read(part.data(), static_cast<std::streamsize>(part.size())), in.gcount() > 0) {
+        text.append(part, 0, static_cast<std::size_t>(in.gcount()));
+        if (text.contains(kName))
+            return true;
+        text.erase(0, text.size() - std::min(text.size(), kName.size() - 1));
+    }
+    return false;
+}
+
+/// Start @p client, take it through the handshake, and wait for its window.
 /// @return An empty string, or why it does not run.
 std::string startClient(const ClientProgram& client, LauncherMemory memory, ClientSystem& system,
                         std::ostream& err) {
@@ -108,6 +141,18 @@ std::string startClient(const ClientProgram& client, LauncherMemory memory, Clie
     }
     if (!over)
         err << "casckit: warning: the client runs, but did not finish the handshake\n";
+
+    for (auto waited = 0ms; system.window().kind != ClientWindow::Kind::Game; waited += kStep) {
+        if (std::string problem = messageProblem(system); !problem.empty())
+            return problem;
+        if (const auto code = system.exitCode())
+            return endedText(*code) + " before it opened a window";
+        if (waited >= kWindowTime) {
+            err << "casckit: warning: the client runs, but has not opened a window for a minute\n";
+            break;
+        }
+        system.wait(kStep);
+    }
     return {};
 }
 
@@ -147,6 +192,8 @@ std::expected<void, ResolveError> startMatch(ClientProgram client, const Match& 
     for (auto waited = 0ms; !system.connect(*port); waited += kConnectStep) {
         if (const auto code = system.exitCode())
             return notStarted(endedText(*code) + " before it could load the map");
+        if (std::string problem = messageProblem(system); !problem.empty())
+            return notStarted(std::move(problem));
         if (waited >= kListenTime)
             return notStarted("the client takes no requests; it may still be running");
         system.wait(kConnectStep);
@@ -300,6 +347,11 @@ int runLaunch(const std::vector<std::string_view>& args, ClientSystem* system, s
     auto client = findClient(options->folder, *installed);
     if (!client)
         return badFolder(client.error());
+    if (!match.map.empty() && !canLoadMaps(client->program)) {
+        err << "casckit: " << installed->version
+            << " cannot load a map by itself, as its client is too old for --map\n";
+        return ExitBuildNotUsable;
+    }
     // Always both: without them the client chooses by itself.
     client->arguments = "-LocaleIdData " + installed->marker.textLocale + " -LocaleIdAssets " +
                         installed->marker.assetLocale;
@@ -415,6 +467,13 @@ public:
 
     void wait(std::chrono::milliseconds time) override { Sleep(static_cast<DWORD>(time.count())); }
 
+    ClientWindow window() override {
+        // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-enumwindows
+        Search search{GetProcessId(process_), {}};
+        EnumWindows(&lookAt, reinterpret_cast<LPARAM>(&search));
+        return search.found;
+    }
+
     std::expected<std::uint16_t, std::string> freePort() override {
         // https://learn.microsoft.com/windows/win32/api/winsock/nf-winsock-bind
         // Port 0 stands for any free one. The client gets it, so it is not kept here.
@@ -519,6 +578,61 @@ public:
     }
 
 private:
+    struct Search {
+        DWORD process = 0;
+        ClientWindow found;
+    };
+
+    static std::wstring className(HWND window) {
+        std::array<wchar_t, 64> name{};
+        const int size = GetClassNameW(window, name.data(), static_cast<int>(name.size()));
+        return {name.data(), static_cast<std::size_t>(size)};
+    }
+
+    /// The text of a window of another program. GetWindowText does not give that for a control.
+    /// https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getwindowtextw
+    static std::string textOf(HWND window) {
+        constexpr UINT kMostTime = 1'000;
+        std::array<wchar_t, 1024> text{};
+        DWORD_PTR size = 0;
+        // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendmessagetimeoutw
+        if (!SendMessageTimeoutW(window, WM_GETTEXT, text.size(),
+                                 reinterpret_cast<LPARAM>(text.data()), SMTO_ABORTIFHUNG, kMostTime,
+                                 &size))
+            return {};
+        std::string result = utf8(fs::path(std::wstring(text.data(), size)));
+        std::ranges::replace_if(result, [](char c) { return c == '\r' || c == '\n'; }, ' ');
+        return result;
+    }
+
+    /// EnumWindows calls this for each window on the desktop until it returns FALSE.
+    static BOOL CALLBACK lookAt(HWND window, LPARAM parameter) {
+        Search& search = *reinterpret_cast<Search*>(parameter);
+        DWORD process = 0;
+        GetWindowThreadProcessId(window, &process);
+        if (process != search.process || !IsWindowVisible(window))
+            return TRUE;
+        // The class of all dialog boxes:
+        // https://learn.microsoft.com/windows/win32/winmsg/about-window-classes
+        if (className(window) != L"#32770") {
+            search.found = {ClientWindow::Kind::Game, {}};
+            return FALSE;
+        }
+        search.found = {ClientWindow::Kind::Message, {}};
+        EnumChildWindows(window, &addText, reinterpret_cast<LPARAM>(&search.found.message));
+        if (search.found.message.empty())
+            search.found.message = textOf(window);
+        return TRUE;
+    }
+
+    static BOOL CALLBACK addText(HWND control, LPARAM parameter) {
+        std::string& message = *reinterpret_cast<std::string*>(parameter);
+        if (className(control) == L"Static")
+            if (const std::string text = textOf(control); !text.empty())
+                message += (message.empty() ? "" : " ") + text;
+        return TRUE;
+    }
+
     // Closed in the opposite order.
     InternetHandle session_;
     InternetHandle server_;
