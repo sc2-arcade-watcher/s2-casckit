@@ -12,6 +12,7 @@
 
 #include <whiteout/storages/casc/blte_decoder.h>
 #include <whiteout/storages/casc/manifests.h>
+#include <whiteout/storages/casc/mndx_catalog.h>
 
 #include "blob_check.h"
 #include "mirror.h"
@@ -460,20 +461,32 @@ std::optional<std::string> missingPatchConfig(const std::filesystem::path& folde
     return readLocalConfig(folder, key) ? std::nullopt : std::optional(key);
 }
 
-/// The blob of the file @p cKey, from the encoding table in @p store.
-static std::optional<Key> installedBlobOf(const StoreReader& store, const ConfigText& buildConfig,
-                                          const Key& cKey) {
+/// The encoding table that @p store has.
+struct InstalledEncoding {
+    Body blob;
+    casc::EncodingEditor table;
+};
+
+static std::optional<InstalledEncoding> installedEncoding(const StoreReader& store,
+                                                          const ConfigText& buildConfig) {
     const auto keys = buildConfig.words("encoding");
-    const auto tableCKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[0]);
-    const auto tableEKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
-    if (!tableCKey || !tableEKey)
+    const auto cKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[0]);
+    const auto eKey = keys.size() < 2 ? std::nullopt : keyFromHex(keys[1]);
+    if (!cKey || !eKey)
         return std::nullopt;
-    const auto blob = store.read(*tableEKey);
+    auto blob = store.read(*eKey);
     if (!blob)
         return std::nullopt;
-    const auto content = decodeBlob("encoding table", *tableCKey, *blob);
-    const auto table = content ? casc::EncodingEditor::open(*content) : std::nullopt;
-    const auto file = table ? table->findFile(cKey) : std::nullopt;
+    const auto content = decodeBlob("encoding table", *cKey, *blob);
+    auto table = content ? casc::EncodingEditor::open(*content) : std::nullopt;
+    if (!table)
+        return std::nullopt;
+    return InstalledEncoding{std::move(*blob), std::move(*table)};
+}
+
+/// The blob of the file @p cKey.
+static std::optional<Key> blobIn(const casc::EncodingEditor& table, const Key& cKey) {
+    const auto file = table.findFile(cKey);
     return file && !file->blobs.empty() ? std::optional(file->blobs.front().eKey) : std::nullopt;
 }
 
@@ -488,7 +501,8 @@ std::expected<std::vector<ClientFile>, ResolveError> installedPrograms(
     if (!store)
         return std::unexpected(ResolveError{ExitDamaged, store.error()});
     if (!eKey) // Old builds name it by its content only.
-        eKey = installedBlobOf(*store, buildConfig, *cKey);
+        if (const auto encoding = installedEncoding(*store, buildConfig))
+            eKey = blobIn(encoding->table, *cKey);
     if (!eKey)
         return std::unexpected(ResolveError{
             ExitDamaged, "cannot check the program files, because the store's encoding table cannot "
@@ -503,6 +517,43 @@ std::expected<std::vector<ClientFile>, ResolveError> installedPrograms(
     if (!content)
         return std::unexpected(content.error());
     return readClientFileList(*content);
+}
+
+std::expected<std::size_t, ResolveError> missingGameFiles(const std::filesystem::path& folder,
+                                                          const ConfigText& buildConfig,
+                                                          const Locales& locales) {
+    const auto damaged = [](const std::string& problem) {
+        return std::unexpected(
+            ResolveError{ExitDamaged, "cannot tell whether game files are missing: " + problem +
+                                          "; 'casckit verify' lists the problems"});
+    };
+    const auto words = buildConfig.words("root");
+    const auto cKey = words.empty() ? std::nullopt : keyFromHex(words[0]);
+    if (!cKey)
+        return unusable("the build config has no usable 'root'");
+    const auto store = StoreReader::open(folder);
+    if (!store)
+        return damaged(store.error());
+    const auto encoding = installedEncoding(*store, buildConfig);
+    if (!encoding)
+        return damaged("the encoding table cannot be read");
+    const auto eKey = blobIn(encoding->table, *cKey);
+    if (!eKey)
+        return damaged("the encoding table lacks the root manifest");
+    const auto blob = store->read(*eKey);
+    if (!blob)
+        return damaged("the root manifest cannot be read: " + blob.error());
+    const auto root = decodeBlob("root manifest", *cKey, *blob);
+    if (!root)
+        return std::unexpected(root.error());
+    const auto catalog = casc::MndxCatalog::open(*root, encoding->blob);
+    if (!catalog)
+        return unusable("the root manifest has an unknown format");
+    const auto needed = selectRequired(catalog->packages(), catalog->records(), locales);
+    if (!needed)
+        return unusable(needed.error());
+    return static_cast<std::size_t>(std::ranges::count_if(
+        needed->files, [&](const RequiredFile& file) { return !store->has(file.eKey); }));
 }
 
 std::expected<WantedBlobs, ResolveError> blobsOf(const BuildFiles& files,

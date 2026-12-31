@@ -292,6 +292,44 @@ TEST_CASE("update that cannot bring back a program file replaces none") {
     w.checkOld();
 }
 
+TEST_CASE("update adds game files that the installed build lacks") {
+    Install w;
+    w.setLive(300);
+    // As if the version that made the install had not known that they are needed.
+    w.folder = (w.temp.path / "German").string();
+    REQUIRE(w.run({w.folder, "--build", "300", "--text-locale", "deDE", "--asset-locale", "deDE"}) ==
+            ExitOk);
+    std::string marker = w.read("casckit-install.txt");
+    const std::string german = "text-locale = deDE", english = "text-locale = enUS";
+    REQUIRE(contains(marker, german));
+    w.write("casckit-install.txt", marker.replace(marker.find(german), german.size(), english));
+
+    const std::string lacking = World::blobUrl(w.eKeyOf["english.txt"]);
+    const auto kept = w.fake.answers[lacking];
+    w.fake.answers[lacking] = {FakeHttp::status(404)};
+    CHECK(w.update() == ExitBuildNotUsable);
+    CHECK(contains(w.err.str(), "The install still has its old build"));
+    w.checkOld();
+    w.fake.answers[lacking] = kept;
+    w.fake.requests.clear();
+
+    const int code = w.update();
+    INFO(w.out.str() << w.err.str());
+    REQUIRE(code == ExitOk);
+    CHECK(contains(w.out.str(), "1 game file is missing"));
+    CHECK(contains(w.out.str(), "reading all game data"));
+    CHECK_FALSE(contains(w.out.str(), "already installed"));
+    CHECK(w.asked(lacking));
+    CHECK_FALSE(w.asked(World::blobUrl(w.eKeyOf["file0"])));
+    CHECK(contains(w.read(".build.info"), w.pins[0].find(300)->buildConfig));
+    w.checkOld();
+
+    w.fake.requests.clear();
+    REQUIRE(w.update() == ExitOk);
+    CHECK(contains(w.out.str(), "already installed"));
+    CHECK_FALSE(w.askedForData());
+}
+
 TEST_CASE("update cannot check the program files of a damaged install") {
     Install w;
     w.setLive(300);

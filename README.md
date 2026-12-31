@@ -106,8 +106,9 @@ If it is interrupted, run it again with the same folder. It goes on with the sam
   files are checked like downloads. `--dry-run` shows how much comes from there. casckit does not offer such files.
 - Parts of an old build may be nowhere any more. If the game needs them, the install stops before it writes anything and names
   them. It goes on, says so, and notes it in `casckit-install.txt` if only the map editor, a shader cache or one of the lists
-  `size`, `patch-index` and `patch` is missing. 5.0.13.92440 from such a folder, without `size` and `patch-index`, starts
-  offline to its login screen and plays a map; other old builds have not been started yet.
+  `size`, `patch-index` and `patch` is missing. Two old builds from such a folder have been started
+  offline: 5.0.13.92440, without `size` and `patch-index`, up to its login screen and into a map, and 3.0.5.39117 up to its
+  login screen. Others have not been started yet.
 - The client is given no server to download from, so what is not installed, such as other languages, is missing in the game.
   With `--servers blizzard` it can fetch missing files itself, but it then contacts Blizzard at every start, and can hang
   there if a firewall drops the connection.
@@ -133,7 +134,8 @@ running.
 run the command again to go on. Data of the old build is not deleted, so the folder grows with every update.
 
 If the install already has that build, its program files are checked, and those that are missing or damaged are downloaded
-again. `--mirror` works as for `install`. Game data is not repaired; [`casckit verify`](#casckit-verify) checks it. Installs of casckit 0.1.0 with a build up to
+again. Game data that an older casckit left out is added, but damaged game data is not repaired;
+[`casckit verify`](#casckit-verify) finds it. `--mirror` works as for `install`. Installs of casckit 0.1.0 with a build up to
 5.0.15.95841 lack a small file, the patch config, without which the client does not start:
 `casckit update <folder> --build <n>` with the installed build adds it.
 

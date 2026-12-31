@@ -19,6 +19,7 @@
 #include "archive_index.h"
 #include "client_files.h"
 #include "md5.h"
+#include "required_set.h"
 #include "resolve.h"
 
 namespace casckit {
@@ -160,6 +161,12 @@ std::optional<std::string> missingPatchConfig(const std::filesystem::path& folde
 /// store.
 std::expected<std::vector<ClientFile>, ResolveError> installedPrograms(
     const std::filesystem::path& folder, const ConfigText& buildConfig);
+
+/// How many of the game files that the client needs the store in @p folder lacks, by its index and
+/// by the root manifest in it. Files that the client can do without are not counted.
+std::expected<std::size_t, ResolveError> missingGameFiles(const std::filesystem::path& folder,
+                                                          const ConfigText& buildConfig,
+                                                          const Locales& locales);
 
 /// The blobs of the files of @p list.
 std::expected<WantedBlobs, ResolveError> blobsOf(const BuildFiles& files,

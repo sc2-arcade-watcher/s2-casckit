@@ -27,7 +27,8 @@ If it is interrupted, the install still has its old build. Run the command again
 to go on.
 
 If the install already has that build, its program files are checked, and those
-that are missing or damaged are downloaded again. Game data is not repaired.
+that are missing or damaged are downloaded again. Missing game data is added, but
+damaged game data is not repaired.
 
   --product <p>       change StarCraft II to s2 (global), s2t (public test) or
                       s2c (China), or Heroes of the Storm to hero or herot
@@ -225,7 +226,16 @@ std::expected<Updated, ResolveError> update(HttpClient& http, UpdateOptions opti
                                              environment, out);
         if (!repaired)
             return std::unexpected(repaired.error());
-        return *config || *repaired ? Updated::Programs : Updated::Nothing;
+        const auto missing = missingGameFiles(options.folder, target->buildText,
+                                              {marker.textLocale, marker.assetLocale});
+        if (!missing)
+            return std::unexpected(missing.error());
+        if (*missing == 0)
+            return *config || *repaired ? Updated::Programs : Updated::Nothing;
+        // An older casckit did not know that they are needed.
+        out << "game data     " << *missing
+            << (*missing == 1 ? " game file is missing" : " game files are missing") << std::endl;
+        marker.cdnConfig = target->cdnConfig;
     }
     if (const auto unchanged = checkUnchanged(http, options.build, *installed, pins); !unchanged)
         return std::unexpected(unchanged.error());

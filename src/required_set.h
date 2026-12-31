@@ -45,6 +45,10 @@ struct RequiredSet {
 
 /// Select the files of all required packages. Those in their `versions` and `shaders` folders,
 /// which the client does not check, go to `unchecked` and are not counted in `records`.
+///
+/// If there is a `Battle.net/Battle.net.mpq`, as in 3.0.5.39117, it and the `team` packages are
+/// required too: that client reached its login screen with both and not without them. Which of the
+/// two it needs is not known. Later builds do not have the first and start without the second.
 /// @param packages MndxCatalog::packages().
 /// @param records  MndxCatalog::records() of a catalog opened with its encoding table.
 /// @return The files, or a message for the user if one is not in the encoding table.

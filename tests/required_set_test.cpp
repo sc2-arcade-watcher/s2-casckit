@@ -39,6 +39,35 @@ TEST_CASE("isRequiredPackage takes both locales") {
     CHECK_FALSE(isRequiredPackage("mods/a.sc2mod/dede.sc2data", mixed));
 }
 
+TEST_CASE("selectRequired takes more packages of a build with Battle.net/Battle.net.mpq") {
+    std::vector<std::string> packages = {"mods/a.sc2mod/base.sc2data", "Mods/A.SC2Mod/Team.SC2Assets",
+                                         "campaigns/b.sc2campaign/team.sc2assets",
+                                         "mods/a.sc2mod/teams.sc2data", "versions.winarchive",
+                                         "Battle.net\\Battle.net.mpq"};
+    std::vector<MndxRecord> records;
+    for (std::uint32_t i = 0; i < packages.size(); ++i) {
+        MndxRecord r;
+        r.cKey = keyNumber(static_cast<std::uint8_t>(i));
+        r.eKey = keyNumber(static_cast<std::uint8_t>(100 + i));
+        r.path = packages[i] + "/x";
+        r.packageIndex = i;
+        r.nameOffset = static_cast<std::uint32_t>(packages[i].size() + 1);
+        records.push_back(r);
+    }
+    const auto contents = [&] {
+        const auto set = selectRequired(packages, records, {});
+        REQUIRE(set);
+        CHECK(set->packages == set->files.size());
+        std::vector<casckit::Key> keys;
+        for (const auto& file : set->files)
+            keys.push_back(file.cKey);
+        return keys;
+    };
+    CHECK(contents() == std::vector{keyNumber(0), keyNumber(1), keyNumber(2), keyNumber(5)});
+    packages.back() = "battle.net/other.mpq";
+    CHECK(contents() == std::vector{keyNumber(0)});
+}
+
 static const std::vector<std::string> kPackages = {
     "mods/a.sc2mod", "mods/a.sc2mod/base.sc2data", "mods/a.sc2mod/enus.sc2data",
     "mods/a.sc2mod/dede.sc2data"};
