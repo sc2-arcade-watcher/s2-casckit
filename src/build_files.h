@@ -86,9 +86,10 @@ public:
     /// `install`; `download`, `size` and `patch-index` may be absent.
     std::expected<WantedBlobs, ResolveError> configBlobs(const ConfigText& buildConfig) const;
 
-    /// Take the manifests named by `size`, `patch-index` and `download` out of @p wanted if no
-    /// server has them any more, as is the case for most builds that are no longer offered. See
-    /// lost().
+    /// Take the manifests named by `size` and `patch-index` out of @p wanted if no server has them
+    /// any more, as is the case for most builds that are no longer offered. See lost(). The one
+    /// named by `download` stays: without it the client of 4.8.4.73286 hung before its login
+    /// screen.
     std::expected<void, ResolveError> dropLost(const ConfigText& buildConfig, WantedBlobs& wanted);
 
     /// The build config's fields whose files dropLost(), fetchPatchConfig() and
@@ -154,8 +155,8 @@ std::expected<std::vector<ClientFile>, ResolveError> fetchClientFileList(
 std::expected<ConfigText, ResolveError> readLocalConfig(const std::filesystem::path& folder,
                                                         const std::string& key);
 
-/// Whether the client may not start with Blizzard's build config if the files of the fields @p lost
-/// are missing. Without `patch-config` it does not. For `download` that is not known.
+/// Whether the client does not start with Blizzard's build config if the files of the fields
+/// @p lost are missing. That is so for `patch-config`.
 bool needsOwnConfig(const std::vector<std::string>& lost);
 
 /// The build config that casckit makes for the client if needsOwnConfig(): @p buildConfig without

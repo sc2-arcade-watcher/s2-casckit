@@ -505,8 +505,8 @@ TEST_CASE("install goes on without lists that no server has any more") {
     }
 }
 
-/// An install of build 400, whose patch config and download list no server has, and with them its
-/// size list and patch manifest.
+/// An install of build 400, whose patch config no server has, and with it its size list and patch
+/// manifest.
 struct WithOwnConfig : World {
     TempFolder temp;
     std::string target = (temp.path / "game").string();
@@ -518,15 +518,14 @@ struct WithOwnConfig : World {
     WithOwnConfig() : World(kEnough) {
         const std::string patchConfig = namePatchConfig();
         fake.answers.erase(url("config", patchConfig));
-        moreConfig = "download = " + toHex(keyNumber(7)) + " " + toHex(keyNumber(17)) +
-                     "\ndownload-size = 5 6\n" + moreConfig + "build-name = B400\nsize = " +
-                     toHex(keyNumber(5)) + " " + toHex(keyNumber(15)) + "\n";
+        moreConfig += "build-name = B400\nsize = " + toHex(keyNumber(5)) + " " +
+                      toHex(keyNumber(15)) + "\n";
         change("400");
         publish(400);
         fake.answers.erase(patch);
         original = pins[0].find(400)->buildConfig;
         const auto text = ConfigText::parse(textOf(fake.answers[url("config", original)][0].body));
-        ownText = text.without({"download", "patch-config", "size", "patch"}).text();
+        ownText = text.without({"patch-config", "size", "patch"}).text();
         own = md5Hex(bytesOf(ownText));
         REQUIRE(own != original);
         REQUIRE(contains(ownText, "build-name = B400\n"));
@@ -545,7 +544,7 @@ struct WithOwnConfig : World {
         CHECK(installed->buildConfig == own);
         CHECK(installed->marker.buildConfig == original);
         CHECK(installed->marker.ownBuildConfig == own);
-        CHECK(installed->marker.leftOut == "size download patch-config patch");
+        CHECK(installed->marker.leftOut == "size patch-config patch");
         CHECK_FALSE(hasOverlay(*installed));
         CHECK(config(own) == ownText);
         CHECK(md5Hex(bytesOf(config(original))) == original);
@@ -561,7 +560,7 @@ TEST_CASE("a client gets a build config without the files it would miss, if no s
     const int dry = w.run({"--dry-run"});
     INFO(w.err.str());
     REQUIRE(dry == ExitOk);
-    CHECK(contains(w.err.str(), "size, download, patch-config, patch"));
+    CHECK(contains(w.err.str(), "size, patch-config, patch"));
     CHECK(contains(w.err.str(), "a build config of its own"));
 
     REQUIRE(w.run({w.target}) == ExitOk);
@@ -611,6 +610,21 @@ TEST_CASE("a client gets a build config without the files it would miss, if no s
         REQUIRE(runOverlay({w.target, "--remove"}, out, err, w.environment) == ExitOk);
         w.checkGood();
     }
+}
+
+TEST_CASE("a build whose download list no server has is not installed") {
+    World w(kEnough);
+    w.addGameFile("mods/a.sc2mod/base.sc2data", "build 400", World::Place::Loose);
+    w.addProgram("Support64/a.dll", "library of 400", World::Place::Loose);
+    w.moreConfig = "download = " + toHex(keyNumber(7)) + " " + toHex(keyNumber(17)) +
+                   "\ndownload-size = 5 6\n";
+    w.publish(400);
+    const TempFolder folder;
+    CHECK(w.run({folder.path.string()}) == ExitBuildNotUsable);
+    INFO(w.err.str());
+    CHECK(contains(w.err.str(), toHex(keyNumber(17))));
+    CHECK(fs::is_empty(folder.path));
+    CHECK(w.run({"--dry-run"}) == ExitBuildNotUsable);
 }
 
 TEST_CASE("an interrupted install with a build config of its own goes on") {

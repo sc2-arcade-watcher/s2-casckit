@@ -106,13 +106,13 @@ If it is interrupted, run it again with the same folder. It goes on with the sam
   files are checked like downloads. `--dry-run` shows how much comes from there. casckit does not offer such files.
 - Parts of an old build may be nowhere any more. If the game needs them, the install stops before it writes anything and names
   them. It goes on, says so, and notes it in `casckit-install.txt` if only the map editor, a shader cache or one of the lists
-  `size`, `patch-index`, `download` and `patch` is missing. Two old builds from such a folder have been started
-  offline: 5.0.13.92440, without `size` and `patch-index`, up to its login screen and into a map, and 3.0.5.39117 up to its
-  login screen. Others have not been started yet.
-- Without its patch config the client does not start, and for some builds no server has that file any more. If so, or if the
-  `download` list is gone, casckit writes a build config of its own next to Blizzard's: a copy without the lines for the
-  missing files. The client uses it; all other files are Blizzard's. `casckit-install.txt` names both. Presumably such an
-  install works only offline, like one with an overlay.
+  `size`, `patch-index` and `patch` is missing. Three old builds from such a folder have been started offline: 5.0.13.92440
+  and 5.0.15.95248 up to the login screen and into a map, and 3.0.5.39117 up to its login screen. Others have not been
+  started yet. The `download` list counts as needed: 4.8.4.73286 without it hung before its login screen.
+- Without its patch config the client does not start, and for some builds, such as 5.0.15.95248, no server has that file any
+  more. casckit then writes a build config of its own next to Blizzard's: a copy without the lines for the missing files.
+  The client uses it; all other files are Blizzard's. `casckit-install.txt` names both. Presumably such an install works only
+  offline, like one with an overlay.
 - The client is given no server to download from, so what is not installed, such as other languages, is missing in the game.
   With `--servers blizzard` it can fetch missing files itself, but it then contacts Blizzard at every start, and can hang
   there if a firewall drops the connection.

@@ -304,7 +304,7 @@ std::expected<WantedBlobs, ResolveError> BuildFiles::configBlobs(
 
 std::expected<void, ResolveError> BuildFiles::dropLost(const ConfigText& buildConfig,
                                                        WantedBlobs& wanted) {
-    for (const std::string field : {"size", "patch-index", "download"}) {
+    for (const std::string field : {"size", "patch-index"}) {
         const auto words = buildConfig.words(field);
         const auto eKey = words.size() < 2 ? std::nullopt : keyFromHex(words[1]);
         const auto blob = eKey ? wanted.find(*eKey) : wanted.end();
@@ -460,7 +460,7 @@ std::expected<ConfigText, ResolveError> readLocalConfig(const std::filesystem::p
 }
 
 bool needsOwnConfig(const std::vector<std::string>& lost) {
-    return std::ranges::contains(lost, "patch-config") || std::ranges::contains(lost, "download");
+    return std::ranges::contains(lost, "patch-config");
 }
 
 RawFile makeOwnConfig(const ConfigText& buildConfig, const std::vector<std::string>& lost) {
@@ -472,7 +472,7 @@ RawFile makeOwnConfig(const ConfigText& buildConfig, const std::vector<std::stri
 
 bool isOwnConfigOf(const ConfigText& config, const ConfigText& buildConfig) {
     std::vector<std::string> lost;
-    for (const char* const field : {"size", "patch-index", "download", "patch-config", "patch"})
+    for (const char* const field : {"size", "patch-index", "patch-config", "patch"})
         if (buildConfig.value(field) && !config.value(field))
             lost.emplace_back(field);
     return needsOwnConfig(lost) && buildConfig.without(lost).text() == config.text();
